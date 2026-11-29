@@ -26,6 +26,17 @@ class TrackerTests(unittest.TestCase):
         mask=np.ones_like(score,bool); mask[:,40]=False
         self.assertIsNone(smooth_path(score,mask))
 
+    def test_trims_mask_edges_preserving_coordinates(self):
+        score=np.zeros((50,80)); score[20,:]=1
+        mask=np.ones_like(score,bool); mask[:,:5]=False; mask[:,76:]=False
+        found=smooth_path(score,mask)
+        self.assertEqual(found['xy'][0,0],5)
+        self.assertEqual(found['xy'][-1,0],75)
+
+    def test_tiny_visible_fraction_abstains(self):
+        score=np.ones((50,80)); mask=np.zeros_like(score,bool); mask[:,30:40]=True
+        self.assertIsNone(smooth_path(score,mask))
+
     def test_invalid_response_rejected(self):
         with self.assertRaises(ValueError):
             smooth_path(np.full((50,80),np.nan),np.ones((50,80),bool))
