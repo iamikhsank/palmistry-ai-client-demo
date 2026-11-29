@@ -14,6 +14,17 @@ APP=Path(__file__).resolve().parents[1]/'experimental_line_app.py'
 
 
 class LineAppTests(unittest.TestCase):
+    def test_first_photo_visible_even_before_second_is_uploaded(self):
+        with patch('streamlit.file_uploader',side_effect=lambda label,**kw:
+                   self.photo() if 'kiri' in label else None):
+            app=AppTest.from_file(str(APP)).run()
+            app.selectbox[0].set_value('Dua tangan').run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any('Foto asli · Tangan kiri' in item.value and
+                                'data:image/jpeg;base64,' in item.value for item in app.markdown))
+            self.assertTrue(any('Lengkapi foto tangan kanan' in item.value for item in app.warning))
+            self.assertEqual(len(app.text_area),0)
+
     def test_pipeline_upgrade_discards_previous_cached_report(self):
         photo=self.photo()
         legacy_signature=hashlib.sha256(json.dumps({'mode':'Upload gambar',
@@ -43,7 +54,7 @@ class LineAppTests(unittest.TestCase):
             self.assertFalse(app.exception)
             saved=app.session_state['line_result']
             self.assertEqual(saved['hands']['kiri']['overlay'].getpixel((400,420)),(180,150,130))
-            self.assertIn('segment-evidence-v6',saved['evidence'])
+            self.assertIn('segment-evidence-v7',saved['evidence'])
 
     def photo(self,color=(180,150,130)):
         content=io.BytesIO()
@@ -54,11 +65,11 @@ class LineAppTests(unittest.TestCase):
         app=AppTest.from_file(str(APP)).run()
         self.assertFalse(app.exception)
         self.assertEqual(len(app.text_area),0)
-        self.assertEqual(app.sidebar.radio[0].value,'kiri')
+        self.assertEqual(app.radio[0].value,'kiri')
 
     def test_camera_mode_opens_without_running_inference(self):
         app=AppTest.from_file(str(APP)).run()
-        app.sidebar.radio[1].set_value('Kamera').run()
+        app.radio[1].set_value('Kamera').run()
         self.assertFalse(app.exception)
         self.assertEqual(len(app.get('camera_input')),1)
 
@@ -95,11 +106,15 @@ class LineAppTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertIn('Zona garis kepala:',app.text_area[0].value)
             self.assertIn('0.66',app.text_area[0].value)
-            self.assertEqual(len(app.get('download_button')),2)
+            self.assertEqual(len(app.get('download_button')),3)
             self.assertEqual([tab.label for tab in app.tabs],
-                ['Narasi siap salin','Detail pengukuran','Jalur pada foto'])
+                ['Narasi siap salin','Detail pengukuran','Pembesaran garis'])
             self.assertEqual([metric.value for metric in app.metric],['1','1','0'])
             self.assertEqual(len(app.dataframe),1)
+            markup=[item.value for item in app.markdown]
+            self.assertTrue(any('Jalur analisis · Tangan kiri' in text and
+                                'data:image/jpeg;base64,' in text for text in markup))
+            self.assertTrue(any('foto tanpa penanda' in text for text in markup))
 
     def pair_uploads(self,label,**kwargs):
         return self.photo((180,150,130) if 'kiri' in label else (181,150,130))
@@ -119,7 +134,7 @@ class LineAppTests(unittest.TestCase):
              patch('modules.line_geometry.detect_palm_landmarks',side_effect=lambda image:self.marks()), \
              patch('modules.experimental_line_tracker.track_main_lines',side_effect=lambda *args:copy.deepcopy(self.evidence())):
             app=AppTest.from_file(str(APP)).run()
-            app.sidebar.selectbox[0].set_value('Dua tangan').run()
+            app.selectbox[0].set_value('Dua tangan').run()
             app.button[0].click().run()
             self.assertFalse(app.exception)
             report=app.text_area[0].value
@@ -134,7 +149,7 @@ class LineAppTests(unittest.TestCase):
              patch('modules.line_geometry.detect_palm_landmarks',side_effect=[self.marks(),None]), \
              patch('modules.experimental_line_tracker.track_main_lines',return_value=self.evidence()):
             app=AppTest.from_file(str(APP)).run()
-            app.sidebar.selectbox[0].set_value('Dua tangan').run()
+            app.selectbox[0].set_value('Dua tangan').run()
             app.button[0].click().run()
             self.assertFalse(app.exception)
             self.assertEqual(len(app.text_area),0)
@@ -144,7 +159,7 @@ class LineAppTests(unittest.TestCase):
     def test_duplicate_photo_not_treated_as_two_hands(self):
         with patch('streamlit.file_uploader',return_value=self.photo()):
             app=AppTest.from_file(str(APP)).run()
-            app.sidebar.selectbox[0].set_value('Dua tangan').run()
+            app.selectbox[0].set_value('Dua tangan').run()
             self.assertFalse(app.exception)
             self.assertIn('Gunakan foto berbeda',app.error[0].value)
             self.assertEqual(len(app.button),0)
@@ -159,7 +174,7 @@ class LineAppTests(unittest.TestCase):
              patch('modules.line_geometry.detect_palm_landmarks',side_effect=lambda image:self.marks()), \
              patch('modules.experimental_line_tracker.track_main_lines',side_effect=lambda *args:copy.deepcopy(self.evidence())):
             app=AppTest.from_file(str(APP)).run()
-            app.sidebar.selectbox[0].set_value('Dua tangan').run()
+            app.selectbox[0].set_value('Dua tangan').run()
             app.button[0].click().run()
             self.assertIn('line_result',app.session_state)
             available['right']=False
