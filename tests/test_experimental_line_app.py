@@ -43,7 +43,7 @@ class LineAppTests(unittest.TestCase):
             self.assertFalse(app.exception)
             saved=app.session_state['line_result']
             self.assertEqual(saved['hands']['kiri']['overlay'].getpixel((400,420)),(180,150,130))
-            self.assertIn('segment-evidence-v5',saved['evidence'])
+            self.assertIn('segment-evidence-v6',saved['evidence'])
 
     def photo(self,color=(180,150,130)):
         content=io.BytesIO()
