@@ -19,7 +19,7 @@ def describe_direction(start, end):
     return 'memiliki titik batas yang berdekatan pada koordinat telapak'
 
 
-def segment_measurements(source_xy, palm_width_px):
+def segment_measurements(source_xy, palm_width_px, supported_samples=None):
     points=np.asarray(source_xy,dtype=float)
     if (points.ndim!=2 or points.shape[1]!=2 or len(points)<3
             or not np.isfinite(points).all() or not np.isfinite(palm_width_px)
@@ -27,6 +27,12 @@ def segment_measurements(source_xy, palm_width_px):
         raise ValueError('Invalid measured path')
     steps=np.linalg.norm(np.diff(points,axis=0),axis=1)
     length=float(steps.sum())
+    observed=None
+    if supported_samples is not None:
+        support=np.asarray(supported_samples)
+        if support.shape!=(len(points),) or support.dtype.kind!='b':
+            raise ValueError('Support must contain one boolean per path point')
+        observed=float(steps[support[:-1]&support[1:]].sum())
     chord=float(np.linalg.norm(points[-1]-points[0]))
     if chord<1e-6 or length<1e-6:
         raise ValueError('Degenerate path')
@@ -35,11 +41,15 @@ def segment_measurements(source_xy, palm_width_px):
     direction=(points[-1]-points[0])/chord
     normal=np.array([-direction[1],direction[0]])
     departure=float(np.max(np.abs((points-points[0])@normal)))
-    return {'segment_length_palm_widths':length/palm_width_px,
+    result={'segment_length_palm_widths':length/palm_width_px,
             'endpoint_distance_palm_widths':chord/palm_width_px,
             'departure_palm_widths':departure/palm_width_px,
             'shape':'melengkung' if departure/palm_width_px>.05 else 'relatif lurus',
             'measurement_scope':'traced_segment_only'}
+    if observed is not None:
+        result.update(supported_length_palm_widths=observed/palm_width_px,
+                      weak_signal_span_palm_widths=(length-observed)/palm_width_px)
+    return result
 
 
 def describe_tracked_paths(side, paths):
@@ -80,6 +90,17 @@ def describe_tracked_paths(side, paths):
             details=(f' Jarak lurus antara kedua batas segmen sekitar {chord:.2f} kali '
                      'jarak pangkal telunjuk–kelingking; penyimpangan terbesar lintasan '
                      f'dari garis penghubung kedua batas sekitar {departure:.2f} kali jarak tersebut.')
+        observed=geometry.get('supported_length_palm_widths')
+        if observed is not None:
+            weak=geometry.get('weak_signal_span_palm_widths')
+            if (weak is None or not np.isfinite([observed,weak]).all()
+                    or min(observed,weak)<0 or not np.isclose(observed+weak,length,rtol=1e-5)):
+                raise ValueError('Inconsistent supported length evidence')
+            if weak>0:
+                details+=(f' Dari total lintasan tersebut, bagian dengan sinyal gambar memadai '
+                          f'mencakup {observed:.2f} kali jarak pangkal telunjuk–kelingking. '
+                          f'Sisanya, sekitar {weak:.2f} kali, melintasi area bersinyal lemah '
+                          'dan tidak dihitung sebagai garis yang terlihat jelas.')
         continuity=(' Pada lintasan terdapat sela pendek dengan sinyal gambar lemah; '
                     'hasil ini tidak menetapkan apakah garis tersambung pada sela tersebut.'
                     if item.get('unsupported_samples',0)>0 else '')
