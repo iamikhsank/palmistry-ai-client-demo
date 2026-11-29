@@ -12,8 +12,10 @@ from modules.line_geometry import detect_palm_landmarks
 from modules.experimental_line_tracker import track_main_lines
 from modules.experimental_path_report import segment_measurements,describe_tracked_paths,summarize_tracked_hands
 from modules.report_images import image_markup,path_crop
+from modules.line_visualization import enhance_line_views,draw_supported_paths
+from modules.line_geometry import palm_mask_from_landmarks
 
-PIPELINE_VERSION='segment-evidence-v7'
+PIPELINE_VERSION='segment-evidence-v8'
 st.set_page_config(page_title='Analisis Segmen Telapak',page_icon='✋',layout='wide')
 st.markdown('''<style>
 .stApp {background:#f5f7fb;color:#14263b}
@@ -104,19 +106,15 @@ if run:
                 result=track_main_lines(rgb,marks)
                 result['pipeline_version']=PIPELINE_VERSION
                 width=float(np.linalg.norm((marks[17]-marks[5])*1023))
-                overlay=image.copy()
-                drawing=ImageDraw.Draw(overlay)
                 for name,item in result['paths'].items():
                     support=item.get('supported_samples')
                     item['measurements']=segment_measurements(item['source_xy'],width,support)
                     item['length_palm_widths']=item['measurements']['segment_length_palm_widths']
-                    points=item['source_xy']
-                    for i in range(len(points)-1):
-                        if support is None or (support[i] and support[i+1]):
-                            drawing.line([tuple(points[i]),tuple(points[i+1])],width=4,
-                                         fill={'asmara':'#facc15','kepala':'#2563eb','kehidupan':'#ef4444'}[name])
+                views=enhance_line_views(image,palm_mask_from_landmarks(marks,size=1024))
+                overlay=draw_supported_paths(image,result['paths'])
+                views['monochrome_overlay']=draw_supported_paths(views['monochrome'],result['paths'])
                 completed[side]={'overlay':overlay,'report':describe_tracked_paths(side,result['paths']),
-                                 'count':len(result['paths']),'evidence':result}
+                                 'count':len(result['paths']),'evidence':result,'views':views}
         except (ValueError,RuntimeError,ImportError,AttributeError) as error:
             st.error(f'Analisis tangan {side} belum dapat diselesaikan.')
             with st.expander(f'Detail teknis tangan {side}'):
@@ -140,19 +138,29 @@ if saved:
         hand=saved['hands'][side]
         with st.container(border=True):
             st.markdown(f'**Tangan {side}**')
+            view=st.radio(f'Tampilan gambar · tangan {side}',
+                ['Hitam-putih + penanda','Hitam-putih','Foto + penanda','Peta garis'],
+                horizontal=True,key=f'visualization_{side}')
+            visual={'Hitam-putih + penanda':hand['views']['monochrome_overlay'],
+                    'Hitam-putih':hand['views']['monochrome'],
+                    'Foto + penanda':hand['overlay'],
+                    'Peta garis':hand['views']['ridge']}[view]
             before,after=st.columns(2)
             with before:
                 st.markdown(image_markup(originals[side],f'Foto asli · Tangan {side}'),unsafe_allow_html=True)
             with after:
-                st.markdown(image_markup(hand['overlay'],f'Jalur analisis · Tangan {side}'),unsafe_allow_html=True)
+                st.markdown(image_markup(visual,f'Jalur analisis · Tangan {side}'),unsafe_allow_html=True)
+            st.caption('Hitam-putih memperjelas kontras foto. Peta garis menonjolkan struktur gelap '
+                       'di area telapak; tekstur dan bayangan juga dapat ikut terlihat. '
+                       'Penanda berwarna tetap mengikuti hasil pelacak yang sama.')
             if hand['evidence'].get('rejected_paths'):
                 st.caption('Jalur yang ambigu, tidak stabil, atau bertumpuk dikeluarkan dari uraian.')
             if not hand['count']:
                 st.warning(f'Belum ada segmen tangan {side} yang memenuhi pemeriksaan gambar. '
                            'Foto tetap ditampilkan; garis berwarna hanya muncul jika jalur ditemukan.')
-            png=io.BytesIO();hand['overlay'].save(png,format='PNG')
+            png=io.BytesIO();visual.save(png,format='PNG')
             st.download_button(f'Unduh gambar analisis tangan {side}',png.getvalue(),
-                               file_name=f'analisis_telapak_{side}.png',mime='image/png')
+                               file_name=f'analisis_telapak_{side}_{view.lower().replace(" + ","_").replace("-","").replace(" ","_")}.png',mime='image/png')
     st.caption('Kuning: zona asmara · Biru: zona kepala · Merah: zona kehidupan. '
                'Sela dengan sinyal lemah tidak disambungkan pada gambar.')
     st.subheader('3. Ringkasan dan uraian')
@@ -186,8 +194,9 @@ if saved:
             for name,item in paths.items():
                 source,marked=st.columns(2)
                 with source:
-                    st.markdown(image_markup(path_crop(images[side],item['source_xy']),
+                    st.markdown(image_markup(path_crop(hand['views']['monochrome'],item['source_xy']),
                                 f'Zona {name} · foto tanpa penanda',360),unsafe_allow_html=True)
                 with marked:
-                    st.markdown(image_markup(path_crop(hand['overlay'],item['source_xy']),
+                    st.markdown(image_markup(path_crop(hand['views']['monochrome_overlay'],item['source_xy']),
                                 f'Zona {name} · jalur terlacak',360),unsafe_allow_html=True)
+
