@@ -70,6 +70,7 @@ def smooth_path(response, valid, max_step=2, penalty=.12, min_support=.55):
     return {'xy':np.column_stack((np.arange(width)[selection]+offset,ys[selection])).astype(float),
             'signal_support':float(supported[selection].mean()),
             'mean_response':float(values[selection].mean()),
+            'supported_samples':supported[selection].tolist(),
             'unsupported_samples':int((~supported[selection]).sum()),
             'trimmed_endpoint_samples':int(first+width-1-last)}
 
@@ -184,6 +185,7 @@ def track_main_lines(rgb, landmarks, size=256):
                       'position_palm':uv.mean(axis=0).tolist(),
                       'start_palm':uv[0].tolist(),'end_palm':uv[-1].tolist(),
                       'signal_support':stats['signal_support'],'mean_response':stats['mean_response'],
+                      'supported_samples':stats['supported_samples'],
                       'unsupported_samples':stats['unsupported_samples'],
                       'trimmed_endpoint_samples':stats['trimmed_endpoint_samples']}
     width=float(np.linalg.norm(mapping['basis'][:,0]))
