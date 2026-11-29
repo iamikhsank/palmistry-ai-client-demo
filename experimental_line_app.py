@@ -12,10 +12,10 @@ from modules.line_geometry import detect_palm_landmarks
 from modules.experimental_line_tracker import track_main_lines
 from modules.experimental_path_report import segment_measurements,describe_tracked_paths,summarize_tracked_hands
 from modules.report_images import image_markup,path_crop
-from modules.line_visualization import enhance_line_views,draw_supported_paths
+from modules.line_visualization import enhance_line_views,draw_supported_paths,palm_bounds
 from modules.line_geometry import palm_mask_from_landmarks
 
-PIPELINE_VERSION='segment-evidence-v8'
+PIPELINE_VERSION='segment-evidence-v9'
 st.set_page_config(page_title='Analisis Segmen Telapak',page_icon='✋',layout='wide')
 st.markdown('''<style>
 .stApp {background:#f5f7fb;color:#14263b}
@@ -110,11 +110,13 @@ if run:
                     support=item.get('supported_samples')
                     item['measurements']=segment_measurements(item['source_xy'],width,support)
                     item['length_palm_widths']=item['measurements']['segment_length_palm_widths']
-                views=enhance_line_views(image,palm_mask_from_landmarks(marks,size=1024))
+                mask=palm_mask_from_landmarks(marks,size=1024)
+                views=enhance_line_views(image,mask,strength=.65)
                 overlay=draw_supported_paths(image,result['paths'])
                 views['monochrome_overlay']=draw_supported_paths(views['monochrome'],result['paths'])
                 completed[side]={'overlay':overlay,'report':describe_tracked_paths(side,result['paths']),
-                                 'count':len(result['paths']),'evidence':result,'views':views}
+                                 'count':len(result['paths']),'evidence':result,'views':views,
+                                 'palm_mask':mask,'palm_bounds':palm_bounds(mask),'visual_strength':65}
         except (ValueError,RuntimeError,ImportError,AttributeError) as error:
             st.error(f'Analisis tangan {side} belum dapat diselesaikan.')
             with st.expander(f'Detail teknis tangan {side}'):
@@ -141,26 +143,40 @@ if saved:
             view=st.radio(f'Tampilan gambar · tangan {side}',
                 ['Hitam-putih + penanda','Hitam-putih','Foto + penanda','Peta garis'],
                 horizontal=True,key=f'visualization_{side}')
+            controls=st.columns(2)
+            with controls[0]:
+                strength=st.slider(f'Intensitas penegasan · tangan {side}',25,100,65,5,
+                                   key=f'contrast_{side}',help='Naikkan untuk mempertegas tekstur; turunkan jika terlalu keras.')
+            with controls[1]:
+                focus=st.checkbox(f'Fokus area telapak · tangan {side}',value=True,key=f'focus_{side}')
+            if strength!=hand['visual_strength']:
+                hand['views']=enhance_line_views(images[side],hand['palm_mask'],strength=strength/100)
+                hand['views']['monochrome_overlay']=draw_supported_paths(hand['views']['monochrome'],hand['evidence']['paths'])
+                hand['visual_strength']=strength
             visual={'Hitam-putih + penanda':hand['views']['monochrome_overlay'],
                     'Hitam-putih':hand['views']['monochrome'],
                     'Foto + penanda':hand['overlay'],
                     'Peta garis':hand['views']['ridge']}[view]
+            source=path_crop(images[side],hand['palm_bounds']) if focus else originals[side]
+            displayed=path_crop(visual,hand['palm_bounds']) if focus else visual
             before,after=st.columns(2)
             with before:
-                st.markdown(image_markup(originals[side],f'Foto asli · Tangan {side}'),unsafe_allow_html=True)
+                st.markdown(image_markup(source,f'Foto asli · Tangan {side}'),unsafe_allow_html=True)
             with after:
-                st.markdown(image_markup(visual,f'Jalur analisis · Tangan {side}'),unsafe_allow_html=True)
+                st.markdown(image_markup(displayed,f'Jalur analisis · Tangan {side}'),unsafe_allow_html=True)
             st.caption('Hitam-putih memperjelas kontras foto. Peta garis menonjolkan struktur gelap '
                        'di area telapak; tekstur dan bayangan juga dapat ikut terlihat. '
                        'Penanda berwarna tetap mengikuti hasil pelacak yang sama.')
+            st.caption('Fokus telapak memperbesar area yang sama pada kedua gambar. '
+                       'Intensitas dan pembesaran hanya mengubah tampilan, bukan pengukuran atau narasi.')
             if hand['evidence'].get('rejected_paths'):
                 st.caption('Jalur yang ambigu, tidak stabil, atau bertumpuk dikeluarkan dari uraian.')
             if not hand['count']:
                 st.warning(f'Belum ada segmen tangan {side} yang memenuhi pemeriksaan gambar. '
                            'Foto tetap ditampilkan; garis berwarna hanya muncul jika jalur ditemukan.')
-            png=io.BytesIO();visual.save(png,format='PNG')
+            png=io.BytesIO();displayed.save(png,format='PNG')
             st.download_button(f'Unduh gambar analisis tangan {side}',png.getvalue(),
-                               file_name=f'analisis_telapak_{side}_{view.lower().replace(" + ","_").replace("-","").replace(" ","_")}.png',mime='image/png')
+                               file_name=f'analisis_telapak_{side}_{strength}_{"fokus" if focus else "penuh"}_{view.lower().replace(" + ","_").replace("-","").replace(" ","_")}.png',mime='image/png')
     st.caption('Kuning: zona asmara · Biru: zona kepala · Merah: zona kehidupan. '
                'Sela dengan sinyal lemah tidak disambungkan pada gambar.')
     st.subheader('3. Ringkasan dan uraian')
@@ -199,4 +215,5 @@ if saved:
                 with marked:
                     st.markdown(image_markup(path_crop(hand['views']['monochrome_overlay'],item['source_xy']),
                                 f'Zona {name} · jalur terlacak',360),unsafe_allow_html=True)
+
 
