@@ -10,9 +10,9 @@ from PIL import Image,ImageOps,ImageDraw,UnidentifiedImageError
 import streamlit as st
 from modules.line_geometry import detect_palm_landmarks
 from modules.experimental_line_tracker import track_main_lines
-from modules.experimental_path_report import segment_measurements,describe_tracked_paths
+from modules.experimental_path_report import segment_measurements,describe_tracked_paths,summarize_tracked_hands
 
-PIPELINE_VERSION='segment-evidence-v3'
+PIPELINE_VERSION='segment-evidence-v4'
 st.set_page_config(page_title='Analisis Segmen Telapak',page_icon='✋',layout='wide')
 st.title('Analisis Segmen Telapak')
 st.caption('Foto → validasi tangan → pelacakan segmen → uraian siap salin')
@@ -120,23 +120,37 @@ if run:
 saved=st.session_state.get('line_result')
 if saved:
     st.divider()
-    st.subheader('Jalur yang digunakan')
-    columns=st.columns(len(sides))
-    for column,side in zip(columns,sides):
-        hand=saved['hands'][side]
-        with column:
-            st.image(hand['overlay'],caption=f'Tangan {side}',use_container_width=True)
-            if hand['evidence'].get('rejected_paths'):
-                st.caption('Jalur dengan lintasan bersama terlalu panjang dikeluarkan dari uraian.')
-            if not hand['count']:
-                st.warning(f'Belum ada segmen tangan {side} yang memenuhi pemeriksaan gambar.')
-    st.caption('Kuning: zona asmara · Biru: zona kepala · Merah: zona kehidupan')
-    st.subheader('Uraian hasil')
-    st.write(saved['report'])
-    st.text_area('Teks siap salin',saved['report'],height=420)
+    overview=summarize_tracked_hands(saved['hands'])
+    st.subheader('Ringkasan hasil')
+    st.write(overview['summary'])
+    metrics=st.columns(3)
+    metrics[0].metric('Foto dianalisis',overview['hand_count'])
+    metrics[1].metric('Segmen terukur',overview['segment_count'])
+    metrics[2].metric('Segmen dengan sela lemah',overview['weak_segment_count'])
+    narrative_tab,detail_tab,image_tab=st.tabs(['Narasi siap salin','Detail pengukuran','Jalur pada foto'])
     suffix='_dan_'.join(sides)
-    st.download_button('Unduh uraian TXT',saved['report'],
-                       file_name=f'uraian_telapak_{suffix}.txt',mime='text/plain')
-    with st.expander('Bukti pengukuran'):
+    with narrative_tab:
+        st.subheader('Uraian hasil')
+        st.write(saved['report'])
+        st.text_area('Teks siap salin',saved['report'],height=420)
+        st.download_button('Unduh uraian TXT',saved['report'],
+                           file_name=f'uraian_telapak_{suffix}.txt',mime='text/plain')
+    with detail_tab:
+        st.dataframe(overview['rows'],hide_index=True,use_container_width=True)
+        st.caption('Lebar acuan adalah jarak pangkal telunjuk–kelingking pada masing-masing foto. '
+                   'Tidak terukur berarti jalur belum diperoleh, bukan berarti garis tidak ada. '
+                   'Perbedaan angka antar foto dapat dipengaruhi posisi dan sudut pengambilan.')
         st.download_button('Unduh bukti JSON',saved['evidence'],
                            file_name=f'bukti_telapak_{suffix}.json',mime='application/json')
+    with image_tab:
+        columns=st.columns(len(sides))
+        for column,side in zip(columns,sides):
+            hand=saved['hands'][side]
+            with column:
+                st.image(hand['overlay'],caption=f'Tangan {side}',use_container_width=True)
+                if hand['evidence'].get('rejected_paths'):
+                    st.caption('Jalur dengan lintasan bersama terlalu panjang dikeluarkan dari uraian.')
+                if not hand['count']:
+                    st.warning(f'Belum ada segmen tangan {side} yang memenuhi pemeriksaan gambar.')
+        st.caption('Kuning: zona asmara · Biru: zona kepala · Merah: zona kehidupan. '
+                   'Sela dengan sinyal lemah tidak disambungkan pada gambar.')
