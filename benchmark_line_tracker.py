@@ -20,6 +20,7 @@ def run(source,output,offset=12,limit=24):
     rows=[]
     for p in files:
         row={'file':p.name,'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),
+             'coordinate_space':'EXIF-transposed RGB padded to 1024x1024',
              'landmarks':False,'paths':{}}
         try:
             with Image.open(p) as opened:
