@@ -2,6 +2,48 @@
 import numpy as np
 
 
+def summarize_tracked_hands(hands):
+    """Summarize availability, never infer anatomy from a missing trace."""
+    if not hands or any(side not in ('kiri','kanan') for side in hands):
+        raise ValueError('Invalid hand report')
+    rows=[]
+    descriptions=[]
+    count=0
+    weak_count=0
+    for side in ('kiri','kanan'):
+        if side not in hands:
+            continue
+        paths=hands[side]['evidence']['paths']
+        available=[]
+        for zone in ('kehidupan','kepala','asmara'):
+            item=paths.get(zone)
+            row={'Tangan':side.capitalize(),'Zona acuan':zone.capitalize(),
+                 'Hasil pelacakan':'Terukur' if item else 'Tidak terukur',
+                 'Panjang lintasan (× lebar acuan)':None,
+                 'Bagian didukung gambar (× lebar acuan)':None,'Bentuk lintasan':'—'}
+            if item:
+                length=float(item['length_palm_widths'])
+                if not np.isfinite(length) or length<=0:
+                    raise ValueError('Invalid segment length')
+                row['Panjang lintasan (× lebar acuan)']=round(length,2)
+                geometry=item.get('measurements',{})
+                supported=geometry.get('supported_length_palm_widths')
+                if supported is not None:
+                    if not np.isfinite(supported) or not 0<=supported<=length+1e-8:
+                        raise ValueError('Invalid supported length')
+                    row['Bagian didukung gambar (× lebar acuan)']=round(supported,2)
+                row['Bentuk lintasan']=geometry.get('shape','—')
+                weak_count+=int(item.get('unsupported_samples',0)>0)
+                count+=1
+                available.append(zone)
+            rows.append(row)
+        descriptions.append(f'Tangan {side}: '+
+            ('segmen terukur pada zona '+', '.join(available)+'.' if available else
+             'belum ada segmen yang memenuhi pemeriksaan gambar.'))
+    return {'hand_count':len(hands),'segment_count':count,'weak_segment_count':weak_count,
+            'summary':' '.join(descriptions),'rows':rows}
+
+
 def describe_direction(start, end):
     """Describe net endpoint displacement in palm coordinates, not screen axes."""
     start,end=np.asarray(start,float),np.asarray(end,float)
