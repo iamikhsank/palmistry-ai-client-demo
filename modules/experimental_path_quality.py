@@ -3,6 +3,20 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 
+def reject_unreliable_tracks(paths, palm_width_px):
+    """Check overlaps before dropping ambiguous candidates.
+
+    An ambiguous label must not hide a collision that would otherwise reject
+    another label. Removing one candidate cannot establish the other's identity.
+    """
+    kept,rejected=reject_shared_tracks(paths,palm_width_px)
+    for name,item in paths.items():
+        if item.get('ambiguity_check',{}).get('ambiguous',False):
+            kept.pop(name,None)
+            rejected.setdefault(name,'competing_similarly_strong_track')
+    return kept,rejected
+
+
 def reject_shared_tracks(paths, palm_width_px, tolerance=.025, max_shared=.18):
     if not np.isfinite(palm_width_px) or palm_width_px<=0:
         raise ValueError('Invalid palm width')
