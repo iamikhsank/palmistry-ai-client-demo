@@ -6,7 +6,7 @@ No age, physical length, or branch count is inferred from these paths.
 import numpy as np
 from scipy import ndimage
 from PIL import Image, ImageDraw
-from modules.experimental_path_quality import reject_shared_tracks
+from modules.experimental_path_quality import reject_unreliable_tracks
 
 
 def smooth_path(response, valid, max_step=2, penalty=.12, min_support=.55):
@@ -226,9 +226,6 @@ def track_main_lines(rgb, landmarks, size=256):
         if transpose:
             primary_patch,primary_mask=primary_patch.T,primary_mask.T
         uniqueness=competing_path(primary_patch,primary_mask,stats)
-        if uniqueness['ambiguous']:
-            rejected[name]='competing_similarly_strong_track'
-            continue
         uv=np.column_stack((np.interp(base[:,0],np.arange(size),u),
                             np.interp(base[:,1],np.arange(size),v)))
         source=mapping['origin']+uv@mapping['basis'].T
@@ -243,7 +240,7 @@ def track_main_lines(rgb, landmarks, size=256):
                       'trimmed_endpoint_samples':stats['trimmed_endpoint_samples']}
         result[name]['ambiguity_check']=uniqueness
     width=float(np.linalg.norm(mapping['basis'][:,0]))
-    result,shared_rejections=reject_shared_tracks(result,width)
+    result,shared_rejections=reject_unreliable_tracks(result,width)
     rejected.update(shared_rejections)
     return {'paths':result,'rejected_paths':rejected,
             'status':'candidates_found' if result else 'no_stable_paths'}
