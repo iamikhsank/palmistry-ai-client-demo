@@ -2,6 +2,23 @@
 import numpy as np
 
 
+def describe_direction(start, end):
+    """Describe net endpoint displacement in palm coordinates, not screen axes."""
+    start,end=np.asarray(start,float),np.asarray(end,float)
+    if start.shape!=(2,) or end.shape!=(2,) or not np.isfinite([start,end]).all():
+        raise ValueError('Invalid palm coordinates')
+    du,dv=end-start
+    across=('ke sisi kelingking' if du>.08 else 'ke sisi telunjuk' if du<-.08 else '')
+    vertical=('ke arah pergelangan' if dv>.08 else 'ke arah pangkal jari' if dv<-.08 else '')
+    if across and vertical:
+        return f'bergeser {across} sekaligus {vertical}'
+    if across:
+        return f'melintang {across}'
+    if vertical:
+        return f'memanjang {vertical}'
+    return 'memiliki titik batas yang berdekatan pada koordinat telapak'
+
+
 def segment_measurements(source_xy, palm_width_px):
     points=np.asarray(source_xy,dtype=float)
     if (points.ndim!=2 or points.shape[1]!=2 or len(points)<3
@@ -34,6 +51,7 @@ def describe_tracked_paths(side, paths):
         'mengacu pada segmen dalam foto, bukan keseluruhan garis.']
     titles={'asmara':'asmara','kepala':'kepala','kehidupan':'kehidupan'}
     found=[]
+    lengths=[]
     for key,title in titles.items():
         if key not in paths:
             continue
@@ -51,19 +69,39 @@ def describe_tracked_paths(side, paths):
             return f'bagian {level}, dekat {across}'
         shape=item.get('measurements',{}).get('shape')
         shape_text=f' dengan lintasan {shape}' if shape in ('melengkung','relatif lurus') else ''
+        direction=describe_direction(start,end)
+        geometry=item.get('measurements',{})
+        details=''
+        departure=geometry.get('departure_palm_widths')
+        chord=geometry.get('endpoint_distance_palm_widths')
+        if departure is not None and chord is not None:
+            if not np.isfinite([departure,chord]).all() or departure<0 or chord<=0:
+                raise ValueError('Invalid segment measurements')
+            details=(f' Jarak lurus antara kedua batas segmen sekitar {chord:.2f} kali '
+                     'jarak pangkal telunjuk–kelingking; penyimpangan terbesar lintasan '
+                     f'dari garis penghubung kedua batas sekitar {departure:.2f} kali jarak tersebut.')
         continuity=(' Pada lintasan terdapat sela pendek dengan sinyal gambar lemah; '
                     'hasil ini tidak menetapkan apakah garis tersambung pada sela tersebut.'
                     if item.get('unsupported_samples',0)>0 else '')
         paragraphs.append(f'Zona garis {title}: segmen terlacak dari {place(start)} '
             f'menuju {place(end)}{shape_text}. Panjang segmen sekitar {length:.2f} kali '
             'jarak pangkal telunjuk–kelingking pada foto. Posisi awal dan akhir '
-            'merupakan batas pelacakan, bukan kepastian titik awal atau akhir garis utuh.'
-            +continuity)
+            'merupakan batas pelacakan, bukan kepastian titik awal atau akhir garis utuh. '
+            f'Dari batas pertama ke batas kedua, lintasan {direction}.'
+            +details+continuity)
         found.append(title)
+        lengths.append((length,title))
     if found:
+        longest=max(lengths)[0]
+        leaders=[title for length,title in lengths if abs(length-longest)<.005]
+        comparison=(f' Di antara segmen yang terlacak, panjang terbesar terdapat pada zona '
+                    f'{", ".join(leaders)}, sekitar {longest:.2f} kali jarak pangkal '
+                    'telunjuk–kelingking.' if len(lengths)>1 else '')
         paragraphs.append('Kesimpulan: segmen yang dapat dideskripsikan tersedia pada zona '
             +', '.join(found)+'. Uraian ini mencakup letak, arah lintasan, dan panjang '
-            'segmen. Jumlah cabang dan penentuan usia tidak disimpulkan dari hasil ini.')
+            'segmen.'+comparison+' Ukuran merupakan proyeksi dua dimensi pada foto, '
+            'bukan ukuran dalam sentimeter. Jumlah cabang dan penentuan usia tidak '
+            'disimpulkan dari hasil ini.')
     else:
         paragraphs.append('Belum tersedia segmen dengan dukungan gambar yang cukup '
                           'untuk diukur. Ambil ulang foto dengan garis telapak lebih jelas.')
