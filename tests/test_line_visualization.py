@@ -1,10 +1,31 @@
 import unittest
 import numpy as np
 from PIL import Image,ImageDraw
-from modules.line_visualization import enhance_line_views,draw_supported_paths
+from modules.line_visualization import enhance_line_views,draw_supported_paths,palm_bounds
 
 
 class LineVisualizationTests(unittest.TestCase):
+    def test_zero_strength_keeps_grayscale_and_background_is_not_enhanced(self):
+        pixels=np.tile(np.arange(128,dtype=np.uint8),(128,1))+60
+        pixels[40:80,63:67]=20
+        image=Image.fromarray(pixels)
+        mask=np.zeros((128,128),bool);mask[20:100,20:100]=True
+        plain=np.asarray(enhance_line_views(image,mask,strength=0)['monochrome'])
+        enhanced=np.asarray(enhance_line_views(image,mask,strength=1)['monochrome'])
+        np.testing.assert_array_equal(plain,pixels)
+        np.testing.assert_array_equal(enhanced[~mask],pixels[~mask])
+        self.assertTrue(np.any(enhanced[mask]!=plain[mask]))
+
+    def test_invalid_strength_rejected(self):
+        for strength in (-.1,1.1,float('nan')):
+            with self.assertRaises(ValueError):
+                enhance_line_views(Image.new('RGB',(128,128)),strength=strength)
+
+    def test_palm_bounds_preserve_xy_order(self):
+        mask=np.zeros((120,100),bool);mask[10:90,20:70]=True
+        self.assertEqual(palm_bounds(mask),[[20,10],[69,89]])
+        with self.assertRaises(ValueError):palm_bounds(np.zeros((120,100),bool))
+
     def test_views_preserve_coordinates_and_source(self):
         source=Image.new('RGB',(128,128),(160,130,100))
         draw=ImageDraw.Draw(source);draw.line([(15,65),(65,35),(110,70)],fill=(30,20,10),width=4)
@@ -40,4 +61,5 @@ class LineVisualizationTests(unittest.TestCase):
         self.assertEqual(marked.getpixel((20,50)),(239,68,68))
         self.assertEqual(marked.getpixel((50,50)),(120,120,120))
         self.assertEqual(original.getpixel((20,50)),120)
+
 
