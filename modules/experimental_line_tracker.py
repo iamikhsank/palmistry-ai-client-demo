@@ -21,24 +21,36 @@ def smooth_path(response, valid, max_step=2, penalty=.12, min_support=.55):
             or not isinstance(max_step,int) or max_step < 1 or penalty < 0
             or not 0 < min_support <= 1):
         raise ValueError('Invalid path response or settings')
+    columns=np.flatnonzero(valid.any(axis=0))
+    if len(columns)<3 or columns[-1]-columns[0]+1 < score.shape[1]*.7:
+        return None
+    offset=int(columns[0])
+    score=score[:,columns[0]:columns[-1]+1]
+    valid=valid[:,columns[0]:columns[-1]+1]
     height,width = score.shape
-    energy = np.full((height,width),-np.inf)
-    previous = np.full((height,width),-1,dtype=int)
-    energy[:,0] = np.where(valid[:,0],score[:,0],-np.inf)
+    steps=np.arange(-max_step,max_step+1)
+    energy=np.full((height,len(steps)),-np.inf)
+    previous=np.full((width,height,len(steps)),-1,dtype=np.int16)
+    energy[:,:]=np.where(valid[:,0,None],score[:,0,None],-np.inf)
     for x in range(1,width):
-        for delta in range(-max_step,max_step+1):
+        following=np.full_like(energy,-np.inf)
+        for index,delta in enumerate(steps):
             rows = np.arange(max(0,-delta),min(height,height-delta))
             earlier = rows + delta
-            candidate = energy[earlier,x-1] + score[rows,x] - penalty*abs(delta)
-            take = valid[rows,x] & (candidate > energy[rows,x])
-            energy[rows[take],x] = candidate[take]
-            previous[rows[take],x] = earlier[take]
-    y = int(np.argmax(energy[:,-1]))
-    if not np.isfinite(energy[y,-1]):
+            candidates=energy[earlier,:]-.2*np.abs(steps[None,:]-delta)
+            best=np.argmax(candidates,axis=1)
+            value=candidates[np.arange(len(rows)),best]+score[rows,x]-penalty*abs(delta)
+            following[rows,index]=np.where(valid[rows,x],value,-np.inf)
+            previous[x,rows,index]=best
+        energy=following
+    y,index=map(int,np.unravel_index(np.argmax(energy),energy.shape))
+    if not np.isfinite(energy[y,index]):
         return None
     ys = [y]
     for x in range(width-1,0,-1):
-        y = int(previous[y,x])
+        earlier_index=int(previous[x,y,index])
+        y+=int(steps[index])
+        index=earlier_index
         ys.append(y)
     ys = np.array(ys[::-1])
     values = score[ys,np.arange(width)]
@@ -48,7 +60,7 @@ def smooth_path(response, valid, max_step=2, penalty=.12, min_support=.55):
     gaps,n = ndimage.label(~supported)
     if n and max(np.bincount(gaps)[1:],default=0) > max(3,int(width*.08)):
         return None
-    return {'xy':np.column_stack((np.arange(width),ys)).astype(float),
+    return {'xy':np.column_stack((np.arange(width)+offset,ys)).astype(float),
             'signal_support':float(supported.mean()),'mean_response':float(values.mean())}
 
 
