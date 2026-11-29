@@ -6,6 +6,7 @@ No age, physical length, or branch count is inferred from these paths.
 import numpy as np
 from scipy import ndimage
 from PIL import Image, ImageDraw
+from modules.experimental_path_quality import reject_shared_tracks
 
 
 def smooth_path(response, valid, max_step=2, penalty=.12, min_support=.55):
@@ -151,4 +152,7 @@ def track_main_lines(rgb, landmarks, size=256):
                       'position_palm':uv.mean(axis=0).tolist(),
                       'start_palm':uv[0].tolist(),'end_palm':uv[-1].tolist(),
                       'signal_support':stats['signal_support'],'mean_response':stats['mean_response']}
-    return {'paths':result,'status':'candidates_found' if result else 'no_stable_paths'}
+    width=float(np.linalg.norm(mapping['basis'][:,0]))
+    result,rejected=reject_shared_tracks(result,width)
+    return {'paths':result,'rejected_paths':rejected,
+            'status':'candidates_found' if result else 'no_stable_paths'}
