@@ -1,5 +1,6 @@
 import unittest
 import io
+import copy
 from unittest.mock import patch
 from PIL import Image
 import numpy as np
@@ -11,9 +12,9 @@ APP=Path(__file__).resolve().parents[1]/'experimental_line_app.py'
 
 
 class LineAppTests(unittest.TestCase):
-    def photo(self):
+    def photo(self,color=(180,150,130)):
         content=io.BytesIO()
-        Image.new('RGB',(512,512),(180,150,130)).save(content,format='PNG')
+        Image.new('RGB',(512,512),color).save(content,format='PNG')
         return content
 
     def test_initial_screen_has_no_result_or_runtime_error(self):
@@ -62,3 +63,68 @@ class LineAppTests(unittest.TestCase):
             self.assertIn('Zona garis kepala:',app.text_area[0].value)
             self.assertIn('0.66',app.text_area[0].value)
             self.assertEqual(len(app.get('download_button')),2)
+
+    def pair_uploads(self,label,**kwargs):
+        return self.photo((180,150,130) if 'kiri' in label else (181,150,130))
+
+    def evidence(self):
+        return {'paths':{'kepala':{'source_xy':np.array([[200.,400.],[400.,420.],[600.,450.]]),
+            'length_palm_widths':.66,'start_palm':[.2,.4],'end_palm':[.7,.5]}},
+            'status':'candidates_found','rejected_paths':{}}
+
+    def marks(self):
+        marks=np.full((21,2),.5)
+        marks[5]=[.2,.2];marks[17]=[.8,.2]
+        return marks
+
+    def test_pair_report_has_both_sides_and_separate_evidence(self):
+        with patch('streamlit.file_uploader',side_effect=self.pair_uploads), \
+             patch('modules.line_geometry.detect_palm_landmarks',side_effect=lambda image:self.marks()), \
+             patch('modules.experimental_line_tracker.track_main_lines',side_effect=lambda *args:copy.deepcopy(self.evidence())):
+            app=AppTest.from_file(str(APP)).run()
+            app.sidebar.selectbox[0].set_value('Dua tangan').run()
+            app.button[0].click().run()
+            self.assertFalse(app.exception)
+            report=app.text_area[0].value
+            self.assertEqual(report.count('KETERANGAN TELAPAK TANGAN KIRI'),1)
+            self.assertEqual(report.count('KETERANGAN TELAPAK TANGAN KANAN'),1)
+            self.assertEqual(set(app.session_state['line_result']['hands']),{'kiri','kanan'})
+
+    def test_pair_failure_does_not_present_partial_report_as_complete(self):
+        with patch('streamlit.file_uploader',side_effect=self.pair_uploads), \
+             patch('modules.line_geometry.detect_palm_landmarks',side_effect=[self.marks(),None]), \
+             patch('modules.experimental_line_tracker.track_main_lines',return_value=self.evidence()):
+            app=AppTest.from_file(str(APP)).run()
+            app.sidebar.selectbox[0].set_value('Dua tangan').run()
+            app.button[0].click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(len(app.text_area),0)
+            self.assertNotIn('line_result',app.session_state)
+            self.assertTrue(any('Laporan gabungan belum dibuat' in w.value for w in app.warning))
+
+    def test_duplicate_photo_not_treated_as_two_hands(self):
+        with patch('streamlit.file_uploader',return_value=self.photo()):
+            app=AppTest.from_file(str(APP)).run()
+            app.sidebar.selectbox[0].set_value('Dua tangan').run()
+            self.assertFalse(app.exception)
+            self.assertIn('Gunakan foto berbeda',app.error[0].value)
+            self.assertEqual(len(app.button),0)
+
+    def test_missing_right_photo_clears_previous_pair_report(self):
+        available={'right':True}
+        def uploaded(label,**kwargs):
+            if 'kanan' in label and not available['right']:
+                return None
+            return self.pair_uploads(label,**kwargs)
+        with patch('streamlit.file_uploader',side_effect=uploaded), \
+             patch('modules.line_geometry.detect_palm_landmarks',side_effect=lambda image:self.marks()), \
+             patch('modules.experimental_line_tracker.track_main_lines',side_effect=lambda *args:copy.deepcopy(self.evidence())):
+            app=AppTest.from_file(str(APP)).run()
+            app.sidebar.selectbox[0].set_value('Dua tangan').run()
+            app.button[0].click().run()
+            self.assertIn('line_result',app.session_state)
+            available['right']=False
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertNotIn('line_result',app.session_state)
+            self.assertIn('Lengkapi foto tangan kanan',app.warning[0].value)
