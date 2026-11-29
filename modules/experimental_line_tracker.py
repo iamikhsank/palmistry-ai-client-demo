@@ -97,6 +97,49 @@ def scale_agreement(paths, max_distance):
                <= max_distance for p in arrays)
 
 
+def competing_path(response, valid, primary, exclusion_radius=4, min_ratio=.9):
+    """Look for a similarly strong distinct trace outside the selected corridor.
+
+    This is an ambiguity diagnostic, not a semantic confidence estimate. A
+    broad crease can also trigger it; labelled validation must set thresholds.
+    """
+    score=np.asarray(response,float)
+    mask=np.asarray(valid,bool)
+    xy=np.asarray(primary['xy'],float)
+    if (score.ndim!=2 or mask.shape!=score.shape or xy.ndim!=2 or xy.shape[1]!=2
+            or len(xy)<3 or not np.isfinite(xy).all()
+            or not np.isfinite(score).all() or score.min()<0 or score.max()>1
+            or np.any(np.diff(xy[:,0])<=0)
+            or not isinstance(exclusion_radius,int) or exclusion_radius<1
+            or not 0<min_ratio<=1):
+        raise ValueError('Invalid competing-path inputs')
+    height,width=score.shape
+    if np.any(xy<0) or np.any(xy>[width-1,height-1]):
+        raise ValueError('Primary trace extends outside response')
+    xs=np.arange(width)
+    ys=np.interp(xs,xy[:,0],xy[:,1])
+    alternative_score=score.copy()
+    corridor=abs(np.arange(height)[:,None]-ys[None,:])<=exclusion_radius
+    alternative_score[corridor]=0
+    alternative=smooth_path(alternative_score,mask)
+    if alternative is None:
+        return {'ambiguous':False,'alternative_response_ratio':None}
+    # Compare on the shared domain so a short bright alternative cannot win
+    # against a longer, moderately contrasted primary trace.
+    a=alternative['xy']
+    lo=max(xy[0,0],a[0,0]); hi=min(xy[-1,0],a[-1,0])
+    if hi<=lo or (hi-lo)/(xy[-1,0]-xy[0,0])<.9:
+        return {'ambiguous':False,'alternative_response_ratio':None}
+    columns=np.arange(int(np.ceil(lo)),int(np.floor(hi))+1)
+    original_y=np.rint(np.interp(columns,xy[:,0],xy[:,1])).astype(int)
+    alternative_y=np.rint(np.interp(columns,a[:,0],a[:,1])).astype(int)
+    baseline=float(score[original_y,columns].mean())
+    strength=float(alternative_score[alternative_y,columns].mean())
+    ratio=strength/baseline if baseline>0 else 0.
+    return {'ambiguous':bool(ratio>=min_ratio),
+            'alternative_response_ratio':ratio}
+
+
 def canonical_palm(rgb, landmarks, size=256):
     """Sample a palm coordinate grid without losing the source mapping."""
     image = np.asarray(rgb)
@@ -151,6 +194,7 @@ def track_main_lines(rgb, landmarks, size=256):
         return {'paths':{},'status':'insufficient_signal'}
     u,v=mapping['u'],mapping['v']
     result={}
+    rejected={}
     # Separate bands remove the old overlapping .38-.43 head/heart zone.
     # These bands remain hypotheses requiring labelled validation.
     for name,(ulo,uhi,vlo,vhi,transpose) in {
@@ -175,6 +219,15 @@ def track_main_lines(rgb, landmarks, size=256):
         base,stats=paths[1]
         ordered=[p[0][:,::-1] if transpose else p[0] for p in paths]
         if not scale_agreement(ordered,size*.025):
+            rejected[name]='inconsistent_across_scales'
+            continue
+        primary_patch=responses[1][np.ix_(ys,xs)]
+        primary_mask=mask[np.ix_(ys,xs)]
+        if transpose:
+            primary_patch,primary_mask=primary_patch.T,primary_mask.T
+        uniqueness=competing_path(primary_patch,primary_mask,stats)
+        if uniqueness['ambiguous']:
+            rejected[name]='competing_similarly_strong_track'
             continue
         uv=np.column_stack((np.interp(base[:,0],np.arange(size),u),
                             np.interp(base[:,1],np.arange(size),v)))
@@ -188,7 +241,9 @@ def track_main_lines(rgb, landmarks, size=256):
                       'supported_samples':stats['supported_samples'],
                       'unsupported_samples':stats['unsupported_samples'],
                       'trimmed_endpoint_samples':stats['trimmed_endpoint_samples']}
+        result[name]['ambiguity_check']=uniqueness
     width=float(np.linalg.norm(mapping['basis'][:,0]))
-    result,rejected=reject_shared_tracks(result,width)
+    result,shared_rejections=reject_shared_tracks(result,width)
+    rejected.update(shared_rejections)
     return {'paths':result,'rejected_paths':rejected,
             'status':'candidates_found' if result else 'no_stable_paths'}
