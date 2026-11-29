@@ -12,9 +12,11 @@ from modules.line_geometry import detect_palm_landmarks
 from modules.experimental_line_tracker import track_main_lines
 from modules.experimental_path_report import segment_measurements,describe_tracked_paths
 
+PIPELINE_VERSION='segment-evidence-v3'
 st.set_page_config(page_title='Analisis Segmen Telapak',page_icon='✋',layout='wide')
 st.title('Analisis Segmen Telapak')
 st.caption('Foto → validasi tangan → pelacakan segmen → uraian siap salin')
+st.caption(f'Versi analisis: {PIPELINE_VERSION}')
 st.info('Versi eksperimen. Nama zona belum menjadi identifikasi garis yang tervalidasi. '
         'Pengukuran berlaku untuk segmen terlacak pada foto.')
 
@@ -32,7 +34,7 @@ with st.sidebar:
                        if mode=='Upload gambar' else st.camera_input(label,key=f'camera_{side}'))
 
 raws={side:uploaded.getvalue() for side,uploaded in uploads.items() if uploaded is not None}
-signature=hashlib.sha256(json.dumps({'mode':mode,'sides':sides,
+signature=hashlib.sha256(json.dumps({'pipeline_version':PIPELINE_VERSION,'mode':mode,'sides':sides,
     'images':{side:hashlib.sha256(raw).hexdigest() for side,raw in raws.items()}},
     sort_keys=True).encode()).hexdigest()
 if st.session_state.get('line_signature')!=signature:
@@ -86,13 +88,19 @@ if run:
                              f'Periksa foto tangan {side}; pastikan jari dan telapak terlihat jelas.')
                     continue
                 result=track_main_lines(rgb,marks)
+                result['pipeline_version']=PIPELINE_VERSION
                 width=float(np.linalg.norm((marks[17]-marks[5])*1023))
                 overlay=image.copy()
                 drawing=ImageDraw.Draw(overlay)
                 for name,item in result['paths'].items():
-                    item['measurements']=segment_measurements(item['source_xy'],width)
-                    drawing.line([tuple(p) for p in item['source_xy']],width=4,
-                                 fill={'asmara':'#facc15','kepala':'#2563eb','kehidupan':'#ef4444'}[name])
+                    support=item.get('supported_samples')
+                    item['measurements']=segment_measurements(item['source_xy'],width,support)
+                    item['length_palm_widths']=item['measurements']['segment_length_palm_widths']
+                    points=item['source_xy']
+                    for i in range(len(points)-1):
+                        if support is None or (support[i] and support[i+1]):
+                            drawing.line([tuple(points[i]),tuple(points[i+1])],width=4,
+                                         fill={'asmara':'#facc15','kepala':'#2563eb','kehidupan':'#ef4444'}[name])
                 completed[side]={'overlay':overlay,'report':describe_tracked_paths(side,result['paths']),
                                  'count':len(result['paths']),'evidence':result}
         except (ValueError,RuntimeError,ImportError,AttributeError) as error:
