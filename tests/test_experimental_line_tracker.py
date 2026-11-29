@@ -85,6 +85,25 @@ class TrackerTests(unittest.TestCase):
         np.testing.assert_allclose(a,b)
         self.assertGreater((mask_a&mask_b).sum()/(mask_a|mask_b).sum(),.98)
 
+    def test_dense_random_texture_does_not_become_a_main_line(self):
+        marks=np.full((21,2),.5)
+        marks[[0,1,5,9,13,17]]=[[.5,.9],[.2,.65],[.2,.25],[.4,.2],[.6,.2],[.8,.25]]
+        for seed in range(5):
+            image=np.random.default_rng(seed).integers(80,180,(512,512,3),dtype=np.uint8)
+            with self.subTest(seed=seed):
+                self.assertEqual(track_main_lines(image,marks)['paths'],{})
+
+    def test_canonical_coordinates_survive_quarter_turn(self):
+        marks=np.full((21,2),.5)
+        marks[[0,1,5,9,13,17]]=[[.5,.9],[.2,.65],[.2,.25],[.4,.2],[.6,.2],[.8,.25]]
+        yy,xx=np.mgrid[:512,:512]
+        image=np.stack([xx%256,yy%256,(xx+yy)%256],axis=2).astype(np.uint8)
+        rotated_marks=np.column_stack((marks[:,1],1-marks[:,0]))
+        a,mask_a,_=canonical_palm(image,marks)
+        b,mask_b,_=canonical_palm(np.rot90(image),rotated_marks)
+        np.testing.assert_allclose(a,b,atol=1e-8)
+        self.assertGreater((mask_a&mask_b).sum()/(mask_a|mask_b).sum(),.98)
+
 
 if __name__=='__main__':
     unittest.main()
