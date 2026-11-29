@@ -61,8 +61,39 @@ def smooth_path(response, valid, max_step=2, penalty=.12, min_support=.55):
     gaps,n = ndimage.label(~supported)
     if n and max(np.bincount(gaps)[1:],default=0) > max(3,int(width*.08)):
         return None
-    return {'xy':np.column_stack((np.arange(width)+offset,ys)).astype(float),
-            'signal_support':float(supported.mean()),'mean_response':float(values.mean())}
+    # Never describe a weak DP extension as a measured endpoint. Internal
+    # short gaps remain explicit evidence, not an assertion of continuity.
+    first,last=np.flatnonzero(supported)[[0,-1]]
+    if last-first+1 < width*.7:
+        return None
+    selection=slice(first,last+1)
+    return {'xy':np.column_stack((np.arange(width)[selection]+offset,ys[selection])).astype(float),
+            'signal_support':float(supported[selection].mean()),
+            'mean_response':float(values[selection].mean()),
+            'unsupported_samples':int((~supported[selection]).sum()),
+            'trimmed_endpoint_samples':int(first+width-1-last)}
+
+
+def scale_agreement(paths, max_distance):
+    """Compare traces on their shared longitudinal coordinates, not row index.
+
+    Endpoint trimming can give each scale a different number of samples.
+    At least 90% of every trace must share the comparison domain.
+    """
+    if len(paths)!=3 or not np.isfinite(max_distance) or max_distance<=0:
+        raise ValueError('Invalid scale agreement inputs')
+    arrays=[np.asarray(p,float) for p in paths]
+    for p in arrays:
+        if (p.ndim!=2 or p.shape[1]!=2 or len(p)<3 or
+                not np.isfinite(p).all() or np.any(np.diff(p[:,0])<=0)):
+            raise ValueError('Trace coordinates must increase')
+    start=max(p[0,0] for p in arrays); end=min(p[-1,0] for p in arrays)
+    if end<=start or any((end-start)/(p[-1,0]-p[0,0])<.9 for p in arrays):
+        return False
+    coordinates=np.linspace(start,end,128)
+    base=np.interp(coordinates,arrays[1][:,0],arrays[1][:,1])
+    return all(np.percentile(abs(np.interp(coordinates,p[:,0],p[:,1])-base),90)
+               <= max_distance for p in arrays)
 
 
 def canonical_palm(rgb, landmarks, size=256):
@@ -141,7 +172,8 @@ def track_main_lines(rgb, landmarks, size=256):
         if len(paths)!=3:
             continue
         base,stats=paths[1]
-        if max(np.percentile(np.linalg.norm(p[0]-base,axis=1),90) for p in paths) > size*.025:
+        ordered=[p[0][:,::-1] if transpose else p[0] for p in paths]
+        if not scale_agreement(ordered,size*.025):
             continue
         uv=np.column_stack((np.interp(base[:,0],np.arange(size),u),
                             np.interp(base[:,1],np.arange(size),v)))
@@ -151,7 +183,9 @@ def track_main_lines(rgb, landmarks, size=256):
         result[name]={'source_xy':source,'length_palm_widths':length/width,
                       'position_palm':uv.mean(axis=0).tolist(),
                       'start_palm':uv[0].tolist(),'end_palm':uv[-1].tolist(),
-                      'signal_support':stats['signal_support'],'mean_response':stats['mean_response']}
+                      'signal_support':stats['signal_support'],'mean_response':stats['mean_response'],
+                      'unsupported_samples':stats['unsupported_samples'],
+                      'trimmed_endpoint_samples':stats['trimmed_endpoint_samples']}
     width=float(np.linalg.norm(mapping['basis'][:,0]))
     result,rejected=reject_shared_tracks(result,width)
     return {'paths':result,'rejected_paths':rejected,
