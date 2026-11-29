@@ -1,6 +1,8 @@
 import unittest
 import io
 import copy
+import hashlib
+import json
 from unittest.mock import patch
 from PIL import Image
 import numpy as np
@@ -12,6 +14,37 @@ APP=Path(__file__).resolve().parents[1]/'experimental_line_app.py'
 
 
 class LineAppTests(unittest.TestCase):
+    def test_pipeline_upgrade_discards_previous_cached_report(self):
+        photo=self.photo()
+        legacy_signature=hashlib.sha256(json.dumps({'mode':'Upload gambar',
+            'sides':['kiri'],'images':{'kiri':hashlib.sha256(photo.getvalue()).hexdigest()}},
+            sort_keys=True).encode()).hexdigest()
+        with patch('streamlit.file_uploader',return_value=photo):
+            app=AppTest.from_file(str(APP))
+            app.session_state['line_signature']=legacy_signature
+            app.session_state['line_result']={'report':'STALE REPORT FROM PREVIOUS PIPELINE'}
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertNotIn('line_result',app.session_state)
+            self.assertEqual(len(app.text_area),0)
+            self.assertNotEqual(app.session_state['line_signature'],legacy_signature)
+
+    def test_overlay_does_not_bridge_unsupported_samples(self):
+        marks=np.full((21,2),.5);marks[5]=[.2,.2];marks[17]=[.8,.2]
+        evidence={'paths':{'kepala':{'source_xy':np.array([[200.,400.],[400.,420.],[600.,450.]]),
+            'length_palm_widths':.66,'start_palm':[.2,.4],'end_palm':[.7,.5],
+            'supported_samples':[True,False,True],'unsupported_samples':1}},
+            'status':'candidates_found','rejected_paths':{}}
+        with patch('streamlit.file_uploader',return_value=self.photo()), \
+             patch('modules.line_geometry.detect_palm_landmarks',return_value=marks), \
+             patch('modules.experimental_line_tracker.track_main_lines',return_value=evidence):
+            app=AppTest.from_file(str(APP)).run()
+            app.button[0].click().run()
+            self.assertFalse(app.exception)
+            saved=app.session_state['line_result']
+            self.assertEqual(saved['hands']['kiri']['overlay'].getpixel((400,420)),(180,150,130))
+            self.assertIn('segment-evidence-v3',saved['evidence'])
+
     def photo(self,color=(180,150,130)):
         content=io.BytesIO()
         Image.new('RGB',(512,512),color).save(content,format='PNG')
