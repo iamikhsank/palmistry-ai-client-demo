@@ -1,0 +1,39 @@
+import unittest
+import numpy as np
+from modules.experimental_path_report import segment_measurements,describe_tracked_paths
+
+
+class PathReportTests(unittest.TestCase):
+    def test_known_length_and_scale_invariance(self):
+        p=np.array([[0,0],[30,0],[60,0]],float)
+        a=segment_measurements(p,100)
+        b=segment_measurements(p*3,300)
+        self.assertEqual(a,b)
+        self.assertAlmostEqual(a['segment_length_palm_widths'],.6)
+        self.assertEqual(a['shape'],'relatif lurus')
+
+    def test_curve_departure(self):
+        p=np.array([[0,0],[30,20],[60,0]],float)
+        self.assertEqual(segment_measurements(p,100)['shape'],'melengkung')
+
+    def test_degenerate_rejected(self):
+        with self.assertRaises(ValueError):
+            segment_measurements(np.zeros((3,2)),100)
+
+    def test_missing_lines_are_not_filled(self):
+        report=describe_tracked_paths('kanan',{'kepala':{'length_palm_widths':.8,
+            'start_palm':[.2,.4],'end_palm':[.7,.6],
+            'measurements':{'shape':'melengkung'}}})
+        self.assertIn('0.80',report)
+        self.assertIn('melengkung',report)
+        self.assertNotIn('Zona garis kehidupan:',report)
+        self.assertNotIn('usia 30',report)
+        self.assertIn('bukan keseluruhan garis',report)
+
+    def test_no_paths_no_conclusion_claim(self):
+        self.assertIn('Belum tersedia segmen',describe_tracked_paths('kiri',{}))
+
+    def test_nan_evidence_rejected(self):
+        with self.assertRaises(ValueError):
+            describe_tracked_paths('kiri',{'asmara':{'length_palm_widths':1,
+                'start_palm':[float('nan'),0],'end_palm':[1,1]}})
