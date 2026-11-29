@@ -1,9 +1,69 @@
 import unittest
+from unittest.mock import patch
 import numpy as np
-from modules.experimental_line_tracker import smooth_path, canonical_palm, track_main_lines, scale_agreement
+from modules.experimental_line_tracker import smooth_path, canonical_palm, track_main_lines, scale_agreement,competing_path
 
 
 class TrackerTests(unittest.TestCase):
+    def test_full_tracker_records_competing_zone_rejection(self):
+        response=np.zeros((256,256));response[45,73:188]=1;response[65,73:188]=1
+        mapping={'origin':np.zeros(2),'basis':np.eye(2)*100,
+                 'u':np.linspace(-.25,1.25,256),'v':np.linspace(-.1,1.1,256)}
+        with patch('modules.experimental_line_tracker.canonical_palm',
+                   return_value=(response,np.ones_like(response,bool),mapping)), \
+             patch('modules.experimental_line_tracker.ridge_response',return_value=response):
+            result=track_main_lines(np.zeros((512,512,3)),np.zeros((21,2)))
+        self.assertNotIn('asmara',result['paths'])
+        self.assertEqual(result['rejected_paths']['asmara'],'competing_similarly_strong_track')
+
+    def test_full_tracker_keeps_isolated_supported_path(self):
+        response=np.zeros((256,256));response[45,73:188]=1
+        mapping={'origin':np.zeros(2),'basis':np.eye(2)*100,
+                 'u':np.linspace(-.25,1.25,256),'v':np.linspace(-.1,1.1,256)}
+        with patch('modules.experimental_line_tracker.canonical_palm',
+                   return_value=(response,np.ones_like(response,bool),mapping)), \
+             patch('modules.experimental_line_tracker.ridge_response',return_value=response):
+            result=track_main_lines(np.zeros((512,512,3)),np.zeros((21,2)))
+        self.assertIn('asmara',result['paths'])
+        self.assertFalse(result['paths']['asmara']['ambiguity_check']['ambiguous'])
+
+    def test_equal_parallel_tracks_are_ambiguous(self):
+        score=np.zeros((50,100));score[15,:]=1;score[35,:]=1
+        valid=np.ones_like(score,bool)
+        result=competing_path(score,valid,smooth_path(score,valid))
+        self.assertTrue(result['ambiguous'])
+        self.assertAlmostEqual(result['alternative_response_ratio'],1)
+
+    def test_dominant_track_beats_faint_alternative(self):
+        score=np.zeros((50,100));score[15,:]=1;score[35,:]=.5
+        valid=np.ones_like(score,bool)
+        result=competing_path(score,valid,smooth_path(score,valid))
+        self.assertFalse(result['ambiguous'])
+        self.assertAlmostEqual(result['alternative_response_ratio'],.5)
+
+    def test_isolated_trace_not_called_ambiguous(self):
+        score=np.zeros((50,100));score[15,:]=1
+        valid=np.ones_like(score,bool)
+        result=competing_path(score,valid,smooth_path(score,valid))
+        self.assertFalse(result['ambiguous'])
+        self.assertIsNone(result['alternative_response_ratio'])
+
+    def test_short_mark_not_confused_with_full_alternative(self):
+        score=np.zeros((50,100));score[15,:]=1;score[35,30:50]=1
+        valid=np.ones_like(score,bool)
+        self.assertFalse(competing_path(score,valid,smooth_path(score,valid))['ambiguous'])
+
+    def test_ambiguity_same_under_mirroring(self):
+        score=np.zeros((50,100));score[15,:]=1;score[35,:]=.95
+        for image in (score,score[::-1],score[:,::-1]):
+            valid=np.ones_like(image,bool)
+            self.assertTrue(competing_path(image,valid,smooth_path(image,valid))['ambiguous'])
+
+    def test_outside_primary_rejected(self):
+        score=np.ones((50,100))
+        with self.assertRaises(ValueError):
+            competing_path(score,np.ones_like(score,bool),{'xy':[[0,10],[50,10],[100,10]]})
+
     def test_blank_and_noise_abstain(self):
         for score in (np.zeros((50,80)),np.full((50,80),.1)):
             self.assertIsNone(smooth_path(score,np.ones_like(score,bool)))
