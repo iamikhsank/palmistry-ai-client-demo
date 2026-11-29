@@ -27,6 +27,7 @@ def run(source,output,offset=12,limit=24):
             if marks is not None:
                 result=track_main_lines(np.asarray(im),marks)
                 row['status']=result['status']
+                row['rejected_paths']=result.get('rejected_paths',{})
                 width=float(np.linalg.norm((marks[17]-marks[5])*1023))
                 draw=ImageDraw.Draw(im)
                 for name,item in result['paths'].items():
@@ -48,6 +49,7 @@ def run(source,output,offset=12,limit=24):
              'hands_detected':sum(r['landmarks'] for r in rows),
              'with_paths':sum(bool(r['paths']) for r in rows),
              'errors':sum('error' in r for r in rows),
+             'photos_with_rejected_paths':sum(bool(r.get('rejected_paths')) for r in rows),
              'per_zone':{k:sum(k in r['paths'] for r in rows) for k in ('asmara','kepala','kehidupan')},
              'accuracy':'Not measured. No line annotations; coverage is not accuracy.',
              'selection':'Sorted filenames; offset skips 12 tuning photos. Subject independence not established.'}
