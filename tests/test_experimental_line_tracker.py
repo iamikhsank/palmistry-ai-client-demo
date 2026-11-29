@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from modules.experimental_line_tracker import smooth_path, canonical_palm, track_main_lines
+from modules.experimental_line_tracker import smooth_path, canonical_palm, track_main_lines, scale_agreement
 
 
 class TrackerTests(unittest.TestCase):
@@ -20,6 +20,39 @@ class TrackerTests(unittest.TestCase):
     def test_long_gap_not_fabricated(self):
         score=np.zeros((50,80)); score[20,:]=1; score[:,30:45]=0
         self.assertIsNone(smooth_path(score,np.ones_like(score,bool)))
+
+    def test_weak_endpoints_are_excluded_from_length(self):
+        score=np.zeros((50,100)); score[20,5:95]=1
+        found=smooth_path(score,np.ones_like(score,bool))
+        self.assertIsNotNone(found)
+        self.assertEqual(found['xy'][0,0],5)
+        self.assertEqual(found['xy'][-1,0],94)
+        self.assertEqual(found['trimmed_endpoint_samples'],10)
+        self.assertEqual(found['unsupported_samples'],0)
+
+    def test_small_internal_gap_remains_explicit(self):
+        score=np.zeros((50,100)); score[20,:]=1; score[:,40:43]=0
+        found=smooth_path(score,np.ones_like(score,bool))
+        self.assertEqual(found['unsupported_samples'],3)
+
+    def test_scale_agreement_handles_different_endpoints(self):
+        paths=[np.column_stack((np.arange(a,b),np.arange(a,b)*.2))
+               for a,b in [(0,100),(2,98),(3,97)]]
+        self.assertTrue(scale_agreement(paths,1))
+
+    def test_scale_agreement_rejects_different_tracks(self):
+        p=np.column_stack((np.arange(100),np.zeros(100)))
+        self.assertFalse(scale_agreement([p,p,p+[0,12]],3))
+
+    def test_scale_agreement_rejects_small_shared_span(self):
+        p=np.column_stack((np.arange(100),np.zeros(100)))
+        self.assertFalse(scale_agreement([p,p,p[20:80]],3))
+
+    def test_scale_agreement_rejects_nonfinite_coordinates(self):
+        p=np.column_stack((np.arange(100),np.zeros(100)))
+        bad=p.copy(); bad[5,1]=np.nan
+        with self.assertRaises(ValueError):
+            scale_agreement([p,p,bad],3)
 
     def test_invalid_mask_blocks_shortcut(self):
         score=np.zeros((50,80)); score[20,:]=1
