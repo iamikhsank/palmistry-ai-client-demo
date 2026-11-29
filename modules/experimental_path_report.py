@@ -51,10 +51,14 @@ def describe_tracked_paths(side, paths):
             return f'bagian {level}, dekat {across}'
         shape=item.get('measurements',{}).get('shape')
         shape_text=f' dengan lintasan {shape}' if shape in ('melengkung','relatif lurus') else ''
+        continuity=(' Pada lintasan terdapat sela pendek dengan sinyal gambar lemah; '
+                    'hasil ini tidak menetapkan apakah garis tersambung pada sela tersebut.'
+                    if item.get('unsupported_samples',0)>0 else '')
         paragraphs.append(f'Zona garis {title}: segmen terlacak dari {place(start)} '
             f'menuju {place(end)}{shape_text}. Panjang segmen sekitar {length:.2f} kali '
             'jarak pangkal telunjuk–kelingking pada foto. Posisi awal dan akhir '
-            'merupakan batas pelacakan, bukan kepastian titik awal atau akhir garis utuh.')
+            'merupakan batas pelacakan, bukan kepastian titik awal atau akhir garis utuh.'
+            +continuity)
         found.append(title)
     if found:
         paragraphs.append('Kesimpulan: segmen yang dapat dideskripsikan tersedia pada zona '
