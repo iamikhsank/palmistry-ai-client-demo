@@ -26,6 +26,12 @@ class LineAppTests(unittest.TestCase):
             app.radio[-1].set_value('Peta garis').run()
             self.assertFalse(app.exception)
             self.assertEqual(app.text_area[0].value,report)
+            app.slider[0].set_value(95).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.session_state['line_result']['hands']['kiri']['visual_strength'],95)
+            app.checkbox[0].uncheck().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.text_area[0].value,report)
             tracker.assert_called_once()
 
     def test_first_photo_visible_even_before_second_is_uploaded(self):
@@ -68,7 +74,7 @@ class LineAppTests(unittest.TestCase):
             self.assertFalse(app.exception)
             saved=app.session_state['line_result']
             self.assertEqual(saved['hands']['kiri']['overlay'].getpixel((400,420)),(180,150,130))
-            self.assertIn('segment-evidence-v8',saved['evidence'])
+            self.assertIn('segment-evidence-v9',saved['evidence'])
 
     def photo(self,color=(180,150,130)):
         content=io.BytesIO()
@@ -196,4 +202,5 @@ class LineAppTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertNotIn('line_result',app.session_state)
             self.assertIn('Lengkapi foto tangan kanan',app.warning[0].value)
+
 
