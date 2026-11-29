@@ -1,0 +1,142 @@
+"""Image-supported smooth paths in palm coordinates. Research only.
+
+The named zones are anatomical hypotheses, not trained semantic segmentation.
+No age, physical length, or branch count is inferred from these paths.
+"""
+import numpy as np
+from scipy import ndimage
+from PIL import Image, ImageDraw
+
+
+def smooth_path(response, valid, max_step=2, penalty=.12, min_support=.55):
+    """Trace left-to-right without filling long gaps or returning blank paths.
+
+    Local response must be normalized to [0,1]. Report support separately from
+    any confidence: it measures image signal along the path, not label accuracy.
+    """
+    score = np.asarray(response,dtype=float)
+    valid = np.asarray(valid,dtype=bool)
+    if (score.ndim != 2 or valid.shape != score.shape or min(score.shape) < 3
+            or not np.isfinite(score).all() or score.min() < 0 or score.max() > 1
+            or not isinstance(max_step,int) or max_step < 1 or penalty < 0
+            or not 0 < min_support <= 1):
+        raise ValueError('Invalid path response or settings')
+    height,width = score.shape
+    energy = np.full((height,width),-np.inf)
+    previous = np.full((height,width),-1,dtype=int)
+    energy[:,0] = np.where(valid[:,0],score[:,0],-np.inf)
+    for x in range(1,width):
+        for delta in range(-max_step,max_step+1):
+            rows = np.arange(max(0,-delta),min(height,height-delta))
+            earlier = rows + delta
+            candidate = energy[earlier,x-1] + score[rows,x] - penalty*abs(delta)
+            take = valid[rows,x] & (candidate > energy[rows,x])
+            energy[rows[take],x] = candidate[take]
+            previous[rows[take],x] = earlier[take]
+    y = int(np.argmax(energy[:,-1]))
+    if not np.isfinite(energy[y,-1]):
+        return None
+    ys = [y]
+    for x in range(width-1,0,-1):
+        y = int(previous[y,x])
+        ys.append(y)
+    ys = np.array(ys[::-1])
+    values = score[ys,np.arange(width)]
+    supported = values >= .25
+    if supported.mean() < min_support or values.mean() < .25:
+        return None
+    gaps,n = ndimage.label(~supported)
+    if n and max(np.bincount(gaps)[1:],default=0) > max(3,int(width*.08)):
+        return None
+    return {'xy':np.column_stack((np.arange(width),ys)).astype(float),
+            'signal_support':float(supported.mean()),'mean_response':float(values.mean())}
+
+
+def canonical_palm(rgb, landmarks, size=256):
+    """Sample a palm coordinate grid without losing the source mapping."""
+    image = np.asarray(rgb)
+    marks = np.asarray(landmarks,float)
+    if (image.ndim != 3 or image.shape[2] != 3 or marks.shape != (21,2)
+            or not np.isfinite(image).all() or not np.isfinite(marks).all()
+            or min(image.shape[:2]) < 32 or size < 64):
+        raise ValueError('Invalid image or landmarks')
+    h,w = image.shape[:2]
+    points = marks*[w-1,h-1]
+    palm = points[[0,1,5,9,13,17]]
+    if np.any(palm < 0) or np.any(palm > [w-1,h-1]):
+        raise ValueError('Palm is clipped')
+    origin = points[5]
+    basis = np.column_stack((points[17]-origin,points[0]-(points[5]+points[17])/2))
+    if abs(np.linalg.det(basis)) < 100:
+        raise ValueError('Degenerate or low-resolution palm')
+    u = np.linspace(-.25,1.25,size)
+    v = np.linspace(-.1,1.1,size)
+    uu,vv = np.meshgrid(u,v)
+    xy = origin + uu[...,None]*basis[:,0] + vv[...,None]*basis[:,1]
+    gray = np.asarray(Image.fromarray(image.astype(np.uint8)).convert('L'),float)
+    canonical = ndimage.map_coordinates(gray,[xy[...,1],xy[...,0]],order=1,mode='nearest')
+    canvas = Image.new('1',(w,h),0)
+    ImageDraw.Draw(canvas).polygon([tuple(p) for p in palm],fill=1)
+    mask = ndimage.map_coordinates(np.asarray(canvas,float),[xy[...,1],xy[...,0]],order=0,mode='constant')>.5
+    mask = ndimage.binary_erosion(mask,iterations=3)
+    return canonical,mask,{'origin':origin,'basis':basis,'u':u,'v':v}
+
+
+def ridge_response(gray, mask, radius=4):
+    """Local dark-line response, bounded against flat or very weak images."""
+    if np.ptp(gray[mask]) < 6:
+        return None
+    axis=np.arange(-radius,radius+1)
+    footprint=axis[:,None]**2+axis[None,:]**2<=radius**2
+    response=ndimage.black_tophat(gray,footprint=footprint)
+    high=float(np.percentile(response[mask],98))
+    if high < 3:
+        return None
+    response=np.clip(response/high,0,1)
+    response[~mask]=0
+    return response
+
+
+def track_main_lines(rgb, landmarks, size=256):
+    gray,mask,mapping=canonical_palm(rgb,landmarks,size)
+    if not mask.any():
+        return {'paths':{},'status':'invalid_palm_mask'}
+    responses=[ridge_response(gray,mask,radius=r) for r in (3,4,5)]
+    if any(r is None for r in responses):
+        return {'paths':{},'status':'insufficient_signal'}
+    u,v=mapping['u'],mapping['v']
+    result={}
+    # Separate bands remove the old overlapping .38-.43 head/heart zone.
+    # These bands remain hypotheses requiring labelled validation.
+    for name,(ulo,uhi,vlo,vhi,transpose) in {
+            'asmara':(.18,.85,.04,.32,False),
+            'kepala':(.12,.85,.34,.64,False),
+            'kehidupan':(-.12,.42,.26,.88,True)}.items():
+        xs=np.flatnonzero((u>=ulo)&(u<=uhi)); ys=np.flatnonzero((v>=vlo)&(v<=vhi))
+        paths=[]
+        for response in responses:
+            patch=response[np.ix_(ys,xs)]
+            valid=mask[np.ix_(ys,xs)]
+            if transpose:
+                patch,valid=patch.T,valid.T
+            found=smooth_path(patch,valid)
+            if found is None:
+                break
+            xy=found['xy'][:,::-1] if transpose else found['xy']
+            xy=xy+[xs[0],ys[0]]
+            paths.append((xy,found))
+        if len(paths)!=3:
+            continue
+        base,stats=paths[1]
+        if max(np.percentile(np.linalg.norm(p[0]-base,axis=1),90) for p in paths) > size*.025:
+            continue
+        uv=np.column_stack((np.interp(base[:,0],np.arange(size),u),
+                            np.interp(base[:,1],np.arange(size),v)))
+        source=mapping['origin']+uv@mapping['basis'].T
+        length=float(np.linalg.norm(np.diff(source,axis=0),axis=1).sum())
+        width=float(np.linalg.norm(mapping['basis'][:,0]))
+        result[name]={'source_xy':source,'length_palm_widths':length/width,
+                      'position_palm':uv.mean(axis=0).tolist(),
+                      'start_palm':uv[0].tolist(),'end_palm':uv[-1].tolist(),
+                      'signal_support':stats['signal_support'],'mean_response':stats['mean_response']}
+    return {'paths':result,'status':'candidates_found' if result else 'no_stable_paths'}
