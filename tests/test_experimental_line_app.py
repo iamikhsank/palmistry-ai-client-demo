@@ -14,6 +14,20 @@ APP=Path(__file__).resolve().parents[1]/'experimental_line_app.py'
 
 
 class LineAppTests(unittest.TestCase):
+    def test_switching_monochrome_view_keeps_same_prediction(self):
+        with patch('streamlit.file_uploader',return_value=self.photo()), \
+             patch('modules.line_geometry.detect_palm_landmarks',return_value=self.marks()), \
+             patch('modules.experimental_line_tracker.track_main_lines',return_value=self.evidence()) as tracker:
+            app=AppTest.from_file(str(APP)).run()
+            app.button[0].click().run()
+            self.assertFalse(app.exception)
+            report=app.text_area[0].value
+            self.assertEqual(app.radio[-1].value,'Hitam-putih + penanda')
+            app.radio[-1].set_value('Peta garis').run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.text_area[0].value,report)
+            tracker.assert_called_once()
+
     def test_first_photo_visible_even_before_second_is_uploaded(self):
         with patch('streamlit.file_uploader',side_effect=lambda label,**kw:
                    self.photo() if 'kiri' in label else None):
@@ -41,7 +55,7 @@ class LineAppTests(unittest.TestCase):
             self.assertNotEqual(app.session_state['line_signature'],legacy_signature)
 
     def test_overlay_does_not_bridge_unsupported_samples(self):
-        marks=np.full((21,2),.5);marks[5]=[.2,.2];marks[17]=[.8,.2]
+        marks=self.marks()
         evidence={'paths':{'kepala':{'source_xy':np.array([[200.,400.],[400.,420.],[600.,450.]]),
             'length_palm_widths':.66,'start_palm':[.2,.4],'end_palm':[.7,.5],
             'supported_samples':[True,False,True],'unsupported_samples':1}},
@@ -54,7 +68,7 @@ class LineAppTests(unittest.TestCase):
             self.assertFalse(app.exception)
             saved=app.session_state['line_result']
             self.assertEqual(saved['hands']['kiri']['overlay'].getpixel((400,420)),(180,150,130))
-            self.assertIn('segment-evidence-v7',saved['evidence'])
+            self.assertIn('segment-evidence-v8',saved['evidence'])
 
     def photo(self,color=(180,150,130)):
         content=io.BytesIO()
@@ -94,7 +108,7 @@ class LineAppTests(unittest.TestCase):
             tracker.assert_not_called()
 
     def test_valid_evidence_produces_copyable_report(self):
-        marks=np.full((21,2),.5); marks[5]=[.2,.2]; marks[17]=[.8,.2]
+        marks=self.marks()
         evidence={'paths':{'kepala':{'source_xy':np.array([[200.,400.],[400.,420.],[600.,450.]]),
             'length_palm_widths':.66,'start_palm':[.2,.4],'end_palm':[.7,.5]}},
             'status':'candidates_found','rejected_paths':{}}
@@ -126,7 +140,7 @@ class LineAppTests(unittest.TestCase):
 
     def marks(self):
         marks=np.full((21,2),.5)
-        marks[5]=[.2,.2];marks[17]=[.8,.2]
+        marks[[0,1,5,9,13,17]]=[[.5,.9],[.2,.65],[.2,.2],[.4,.2],[.6,.2],[.8,.2]]
         return marks
 
     def test_pair_report_has_both_sides_and_separate_evidence(self):
@@ -182,3 +196,4 @@ class LineAppTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertNotIn('line_result',app.session_state)
             self.assertIn('Lengkapi foto tangan kanan',app.warning[0].value)
+
