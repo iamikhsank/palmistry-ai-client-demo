@@ -43,7 +43,7 @@ class LineAppTests(unittest.TestCase):
             self.assertFalse(app.exception)
             saved=app.session_state['line_result']
             self.assertEqual(saved['hands']['kiri']['overlay'].getpixel((400,420)),(180,150,130))
-            self.assertIn('segment-evidence-v3',saved['evidence'])
+            self.assertIn('segment-evidence-v4',saved['evidence'])
 
     def photo(self,color=(180,150,130)):
         content=io.BytesIO()
@@ -96,6 +96,10 @@ class LineAppTests(unittest.TestCase):
             self.assertIn('Zona garis kepala:',app.text_area[0].value)
             self.assertIn('0.66',app.text_area[0].value)
             self.assertEqual(len(app.get('download_button')),2)
+            self.assertEqual([tab.label for tab in app.tabs],
+                ['Narasi siap salin','Detail pengukuran','Jalur pada foto'])
+            self.assertEqual([metric.value for metric in app.metric],['1','1','0'])
+            self.assertEqual(len(app.dataframe),1)
 
     def pair_uploads(self,label,**kwargs):
         return self.photo((180,150,130) if 'kiri' in label else (181,150,130))
@@ -122,6 +126,8 @@ class LineAppTests(unittest.TestCase):
             self.assertEqual(report.count('KETERANGAN TELAPAK TANGAN KIRI'),1)
             self.assertEqual(report.count('KETERANGAN TELAPAK TANGAN KANAN'),1)
             self.assertEqual(set(app.session_state['line_result']['hands']),{'kiri','kanan'})
+            self.assertEqual([metric.value for metric in app.metric],['2','2','0'])
+            self.assertEqual(len(app.dataframe[0].value),6)
 
     def test_pair_failure_does_not_present_partial_report_as_complete(self):
         with patch('streamlit.file_uploader',side_effect=self.pair_uploads), \
