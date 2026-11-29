@@ -1,9 +1,39 @@
 import unittest
 import numpy as np
-from modules.experimental_path_report import segment_measurements,describe_tracked_paths
+from modules.experimental_path_report import segment_measurements,describe_tracked_paths,describe_direction
 
 
 class PathReportTests(unittest.TestCase):
+    def test_direction_uses_palm_axes(self):
+        self.assertIn('kelingking',describe_direction([.2,.4],[.8,.4]))
+        self.assertIn('telunjuk',describe_direction([.8,.4],[.2,.4]))
+        self.assertIn('pergelangan',describe_direction([.2,.4],[.2,.8]))
+        self.assertIn('pangkal jari',describe_direction([.2,.8],[.2,.4]))
+
+    def test_diagonal_and_close_endpoints(self):
+        self.assertIn('sekaligus',describe_direction([.2,.4],[.8,.8]))
+        self.assertIn('berdekatan',describe_direction([.2,.4],[.21,.41]))
+
+    def test_nonfinite_direction_rejected(self):
+        with self.assertRaises(ValueError):
+            describe_direction([0,0],[np.nan,1])
+
+    def test_conclusion_compares_only_measured_segments(self):
+        def item(length):
+            return {'length_palm_widths':length,'start_palm':[.2,.4],'end_palm':[.8,.6]}
+        report=describe_tracked_paths('kiri',{'kepala':item(.9),'asmara':item(.6)})
+        self.assertIn('panjang terbesar terdapat pada zona kepala, sekitar 0.90',report)
+        self.assertNotIn('zona kehidupan',report)
+        self.assertIn('bukan ukuran dalam sentimeter',report)
+
+    def test_geometry_details_are_derived_from_measurement(self):
+        measurements=segment_measurements([[0,0],[30,20],[60,0]],100)
+        report=describe_tracked_paths('kanan',{'kepala':{
+            'length_palm_widths':measurements['segment_length_palm_widths'],
+            'start_palm':[.2,.4],'end_palm':[.8,.4],'measurements':measurements}})
+        self.assertIn('batas segmen sekitar 0.60',report)
+        self.assertIn('sekitar 0.20 kali',report)
+
     def test_known_length_and_scale_invariance(self):
         p=np.array([[0,0],[30,0],[60,0]],float)
         a=segment_measurements(p,100)
