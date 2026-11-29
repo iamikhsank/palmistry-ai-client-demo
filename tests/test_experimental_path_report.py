@@ -37,3 +37,10 @@ class PathReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             describe_tracked_paths('kiri',{'asmara':{'length_palm_widths':1,
                 'start_palm':[float('nan'),0],'end_palm':[1,1]}})
+
+    def test_short_gap_is_not_reported_as_continuous_line(self):
+        item={'length_palm_widths':.8,'start_palm':[.2,.4],
+              'end_palm':[.7,.6],'unsupported_samples':3}
+        self.assertIn('sela pendek',describe_tracked_paths('kiri',{'kepala':item}))
+        item['unsupported_samples']=0
+        self.assertNotIn('sela pendek',describe_tracked_paths('kiri',{'kepala':item}))
