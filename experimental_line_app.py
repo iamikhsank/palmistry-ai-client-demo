@@ -12,7 +12,7 @@ from modules.line_geometry import detect_palm_landmarks
 from modules.experimental_line_tracker import track_main_lines
 from modules.experimental_path_report import segment_measurements,describe_tracked_paths,summarize_tracked_hands
 
-PIPELINE_VERSION='segment-evidence-v5'
+PIPELINE_VERSION='segment-evidence-v6'
 st.set_page_config(page_title='Analisis Segmen Telapak',page_icon='✋',layout='wide')
 st.title('Analisis Segmen Telapak')
 st.caption('Foto → validasi tangan → pelacakan segmen → uraian siap salin')
