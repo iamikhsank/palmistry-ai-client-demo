@@ -4,6 +4,37 @@ from modules.experimental_path_report import segment_measurements,describe_track
 
 
 class PathReportTests(unittest.TestCase):
+    def test_weak_gap_does_not_count_as_visible_length(self):
+        points=np.column_stack((np.arange(7)*10,np.zeros(7)))
+        support=[True,True,True,False,True,True,True]
+        result=segment_measurements(points,100,support)
+        self.assertAlmostEqual(result['segment_length_palm_widths'],.6)
+        self.assertAlmostEqual(result['supported_length_palm_widths'],.4)
+        self.assertAlmostEqual(result['weak_signal_span_palm_widths'],.2)
+        scaled=segment_measurements(points*3,300,support)
+        self.assertEqual(result,scaled)
+
+    def test_unknown_support_not_assumed_visible(self):
+        result=segment_measurements([[0,0],[10,0],[20,0]],100)
+        self.assertNotIn('supported_length_palm_widths',result)
+
+    def test_invalid_support_cannot_change_measurements(self):
+        for support in ([True], [1,0,1], [True,np.nan,True]):
+            with self.subTest(support=support),self.assertRaises(ValueError):
+                segment_measurements([[0,0],[10,0],[20,0]],100,support)
+
+    def test_gap_length_narrative_matches_known_geometry(self):
+        points=np.column_stack((np.arange(7)*10,np.zeros(7)))
+        geometry=segment_measurements(points,100,[True,True,True,False,True,True,True])
+        item={'length_palm_widths':.6,'start_palm':[.2,.4],'end_palm':[.8,.4],
+              'measurements':geometry,'unsupported_samples':1}
+        report=describe_tracked_paths('kiri',{'kepala':item})
+        self.assertIn('mencakup 0.40 kali',report)
+        self.assertIn('sekitar 0.20 kali, melintasi',report)
+        item['length_palm_widths']=.9
+        with self.assertRaises(ValueError):
+            describe_tracked_paths('kiri',{'kepala':item})
+
     def test_direction_uses_palm_axes(self):
         self.assertIn('kelingking',describe_direction([.2,.4],[.8,.4]))
         self.assertIn('telunjuk',describe_direction([.8,.4],[.2,.4]))
