@@ -1,9 +1,36 @@
 import unittest
 import numpy as np
-from modules.experimental_path_report import segment_measurements,describe_tracked_paths,describe_direction
+from modules.experimental_path_report import segment_measurements,describe_tracked_paths,describe_direction,summarize_tracked_hands
 
 
 class PathReportTests(unittest.TestCase):
+    def test_pair_overview_keeps_missing_and_measured_zones_distinct(self):
+        item={'length_palm_widths':.8,'unsupported_samples':2,
+              'measurements':{'supported_length_palm_widths':.7,'shape':'melengkung'}}
+        summary=summarize_tracked_hands({'kanan':{'evidence':{'paths':{}}},
+            'kiri':{'evidence':{'paths':{'kepala':item}}}})
+        self.assertEqual(summary['hand_count'],2)
+        self.assertEqual(summary['segment_count'],1)
+        self.assertEqual(summary['weak_segment_count'],1)
+        self.assertEqual(len(summary['rows']),6)
+        measured=[row for row in summary['rows'] if row['Hasil pelacakan']=='Terukur']
+        self.assertEqual(measured[0]['Tangan'],'Kiri')
+        self.assertEqual(measured[0]['Zona acuan'],'Kepala')
+        self.assertIn('Tangan kanan: belum ada segmen',summary['summary'])
+        missing=[row for row in summary['rows'] if row['Hasil pelacakan']=='Tidak terukur']
+        self.assertTrue(all(row['Panjang lintasan (× lebar acuan)'] is None for row in missing))
+
+    def test_overview_unknown_support_is_not_zero(self):
+        summary=summarize_tracked_hands({'kiri':{'evidence':{'paths':{
+            'kepala':{'length_palm_widths':.8}}}}})
+        row=summary['rows'][1]
+        self.assertIsNone(row['Bagian didukung gambar (× lebar acuan)'])
+
+    def test_overview_invalid_length_rejected(self):
+        with self.assertRaises(ValueError):
+            summarize_tracked_hands({'kiri':{'evidence':{'paths':{
+                'kepala':{'length_palm_widths':float('nan')}}}}})
+
     def test_weak_gap_does_not_count_as_visible_length(self):
         points=np.column_stack((np.arange(7)*10,np.zeros(7)))
         support=[True,True,True,False,True,True,True]
