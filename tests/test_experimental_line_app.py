@@ -3,6 +3,8 @@ import io
 import copy
 import hashlib
 import json
+import base64
+import re
 from unittest.mock import patch
 from PIL import Image
 import numpy as np
@@ -14,6 +16,39 @@ APP=Path(__file__).resolve().parents[1]/'experimental_line_app.py'
 
 
 class LineAppTests(unittest.TestCase):
+    def test_download_matches_selected_view_and_focus(self):
+        import streamlit as st
+        original_download=st.download_button
+        with patch('streamlit.file_uploader',return_value=self.photo()), \
+             patch('modules.line_geometry.detect_palm_landmarks',return_value=self.marks()), \
+             patch('modules.experimental_line_tracker.track_main_lines',return_value=self.evidence()) as tracker, \
+             patch('streamlit.download_button',wraps=original_download) as downloads:
+            app=AppTest.from_file(str(APP)).run()
+            app.button[0].click().run()
+            original_report=app.text_area[0].value
+            for focus in (True,False):
+                for mode in ('Hitam-putih + penanda','Hitam-putih','Foto + penanda','Peta garis'):
+                    with self.subTest(mode=mode,focus=focus):
+                        downloads.reset_mock()
+                        app.radio[-1].set_value(mode)
+                        app.checkbox[0].set_value(focus)
+                        app.run()
+                        self.assertFalse(app.exception)
+                        calls=[c for c in downloads.call_args_list if str(c.args[0]).startswith('Unduh gambar analisis')]
+                        self.assertEqual(len(calls),1)
+                        call=calls[0]
+                        png=Image.open(io.BytesIO(call.args[1]))
+                        self.assertEqual(png.format,'PNG')
+                        self.assertEqual(png.mode,'L' if mode in ('Hitam-putih','Peta garis') else 'RGB')
+                        self.assertIn('_65_'+('fokus' if focus else 'penuh')+'_',call.kwargs['file_name'])
+                        markup=next(m.value for m in app.markdown if 'Jalur analisis · Tangan kiri' in m.value)
+                        jpeg=Image.open(io.BytesIO(base64.b64decode(re.search('base64,([^\"]+)',markup).group(1))))
+                        self.assertEqual(png.size,jpeg.size)
+                        difference=np.abs(np.asarray(png.convert('RGB'),float)-np.asarray(jpeg.convert('RGB'),float)).mean()
+                        self.assertLess(difference,8)
+                        self.assertEqual(app.text_area[0].value,original_report)
+            tracker.assert_called_once()
+
     def test_switching_monochrome_view_keeps_same_prediction(self):
         with patch('streamlit.file_uploader',return_value=self.photo()), \
              patch('modules.line_geometry.detect_palm_landmarks',return_value=self.marks()), \
@@ -202,5 +237,6 @@ class LineAppTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertNotIn('line_result',app.session_state)
             self.assertIn('Lengkapi foto tangan kanan',app.warning[0].value)
+
 
 
