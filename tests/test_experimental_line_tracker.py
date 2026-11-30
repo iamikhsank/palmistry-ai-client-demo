@@ -1,10 +1,53 @@
 import unittest
 from unittest.mock import patch
 import numpy as np
-from modules.experimental_line_tracker import smooth_path, canonical_palm, track_main_lines, scale_agreement,competing_path
+from modules.experimental_line_tracker import smooth_path, canonical_palm, track_main_lines, scale_agreement,competing_path,recover_partial_paths
 
 
 class TrackerTests(unittest.TestCase):
+    def test_partial_recovery_does_not_bridge_long_blank_gap(self):
+        score=np.zeros((40,100));score[20,:]=1;score[:,40:60]=0
+        result=recover_partial_paths([score]*3,np.ones_like(score,bool))
+        self.assertIsNotNone(result)
+        paths,(lo,hi)=result
+        self.assertTrue(hi<=40 or lo>=60)
+        self.assertTrue(all(p['unsupported_samples']==0 for p in paths))
+
+    def test_partial_recovery_rejects_tiny_fragment(self):
+        score=np.zeros((40,100));score[20,30:45]=1
+        self.assertIsNone(recover_partial_paths([score]*3,np.ones_like(score,bool)))
+
+    def test_partial_recovery_needs_signal_at_all_scales(self):
+        score=np.zeros((40,100));score[20,10:55]=1
+        self.assertIsNone(recover_partial_paths([score,score,score*0],np.ones_like(score,bool)))
+
+    def test_partial_recovery_agrees_only_on_shared_stable_region(self):
+        responses=[]
+        for endrow in (8,20,32):
+            score=np.zeros((50,100));score[20,:50]=1
+            rows=np.rint(np.linspace(20,endrow,50)).astype(int)
+            score[rows,np.arange(50,100)]=1
+            responses.append(score)
+        result=recover_partial_paths(responses,np.ones((50,100),bool),max_distance=3)
+        self.assertIsNotNone(result)
+        paths,(lo,hi)=result
+        self.assertLess(hi,80)
+        self.assertTrue(scale_agreement([p['xy'] for p in paths],3))
+
+    def test_partial_recovery_requires_explicit_opt_in(self):
+        response=np.zeros((256,256));response[45,85:135]=1
+        mapping={'origin':np.zeros(2),'basis':np.eye(2)*100,
+                 'u':np.linspace(-.25,1.25,256),'v':np.linspace(-.1,1.1,256)}
+        with patch('modules.experimental_line_tracker.canonical_palm',
+                   return_value=(response,np.ones_like(response,bool),mapping)), \
+             patch('modules.experimental_line_tracker.ridge_response',return_value=response):
+            current=track_main_lines(np.zeros((512,512,3)),np.zeros((21,2)))
+            candidate=track_main_lines(np.zeros((512,512,3)),np.zeros((21,2)),recover_partial=True)
+        self.assertNotIn('asmara',current['paths'])
+        self.assertIn('asmara',candidate['paths'])
+        self.assertTrue(candidate['paths']['asmara']['partial_recovery'])
+        self.assertLess(candidate['paths']['asmara']['search_band_fraction'],1)
+
     def test_full_tracker_records_competing_zone_rejection(self):
         response=np.zeros((256,256));response[45,73:188]=1;response[65,73:188]=1
         mapping={'origin':np.zeros(2),'basis':np.eye(2)*100,
@@ -167,3 +210,4 @@ class TrackerTests(unittest.TestCase):
 
 if __name__=='__main__':
     unittest.main()
+

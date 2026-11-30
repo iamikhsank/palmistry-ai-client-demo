@@ -75,6 +75,46 @@ def smooth_path(response, valid, max_step=2, penalty=.12, min_support=.55):
             'trimmed_endpoint_samples':int(first+width-1-last)}
 
 
+def recover_partial_paths(responses, valid, min_fraction=.35, max_distance=6.4):
+    """Recover one shared strong window, never bridge a long signal gap.
+
+    Uses the intersection of multiscale signal. A partial window must cover at
+    least 35% of the original search band, with stricter support than full paths.
+    Returns all three traces on the same window, plus its column bounds.
+    """
+    arrays=[np.asarray(r,float) for r in responses]
+    valid=np.asarray(valid,bool)
+    if (len(arrays)!=3 or valid.ndim!=2 or min(valid.shape)<3 or
+            any(a.shape!=valid.shape or not np.isfinite(a).all() or
+                a.min()<0 or a.max()>1 for a in arrays) or not 0<min_fraction<=1 or not np.isfinite(max_distance) or max_distance<=0):
+        raise ValueError('Invalid partial recovery inputs')
+    strong=(np.minimum.reduce(arrays)>=.4)&valid
+    labels,n=ndimage.label(strong.any(axis=0))
+    windows=[]
+    for label in range(1,n+1):
+        columns=np.flatnonzero(labels==label)
+        if len(columns)>=max(12,int(np.ceil(valid.shape[1]*min_fraction))):
+            windows.append((int(columns[0]),int(columns[-1])+1))
+    initial=[smooth_path(r,valid) for r in arrays]
+    if all(p is not None for p in initial):
+        lo=int(max(p['xy'][0,0] for p in initial))
+        hi=int(min(p['xy'][-1,0] for p in initial))+1
+        xs=np.arange(lo,hi)
+        ys=np.array([np.interp(xs,p['xy'][:,0],p['xy'][:,1]) for p in initial])
+        agreement=np.ptp(ys,axis=0)<=max_distance
+        labels,n=ndimage.label(agreement)
+        for label in range(1,n+1):
+            columns=np.flatnonzero(labels==label)
+            if len(columns)>=max(12,int(np.ceil(valid.shape[1]*min_fraction))):
+                windows.append((lo+int(columns[0]),lo+int(columns[-1])+1))
+    for lo,hi in sorted(set(windows),key=lambda w:(-(w[1]-w[0]),w[0])):
+        paths=[smooth_path(r[:,lo:hi],valid[:,lo:hi],min_support=.8) for r in arrays]
+        if (all(p is not None and p['mean_response']>=.45 for p in paths) and
+                scale_agreement([p['xy'] for p in paths],max_distance)):
+            return paths,(lo,hi)
+    return None
+
+
 def scale_agreement(paths, max_distance):
     """Compare traces on their shared longitudinal coordinates, not row index.
 
@@ -185,7 +225,9 @@ def ridge_response(gray, mask, radius=4):
     return response
 
 
-def track_main_lines(rgb, landmarks, size=256):
+def track_main_lines(rgb, landmarks, size=256, recover_partial=False):
+    if not isinstance(recover_partial,bool):
+        raise ValueError('recover_partial must be boolean')
     gray,mask,mapping=canonical_palm(rgb,landmarks,size)
     if not mask.any():
         return {'paths':{},'status':'invalid_palm_mask'}
@@ -202,30 +244,35 @@ def track_main_lines(rgb, landmarks, size=256):
             'kepala':(.12,.85,.34,.64,False),
             'kehidupan':(-.12,.42,.26,.88,True)}.items():
         xs=np.flatnonzero((u>=ulo)&(u<=uhi)); ys=np.flatnonzero((v>=vlo)&(v<=vhi))
+        patches=[response[np.ix_(ys,xs)] for response in responses]
+        valid=mask[np.ix_(ys,xs)]
+        if transpose:
+            patches=[p.T for p in patches];valid=valid.T
+        found=[smooth_path(p,valid) for p in patches]
+        partial_window=None
+        missing=any(p is None for p in found)
+        unstable=not missing and not scale_agreement([p['xy'] for p in found],size*.025)
+        if missing or unstable:
+            if not recover_partial:
+                rejected[name]='insufficient_stable_signal' if missing else 'inconsistent_across_scales'
+                continue
+            recovery=recover_partial_paths(patches,valid,max_distance=size*.025)
+            if recovery is None:
+                rejected[name]='insufficient_stable_signal'
+                continue
+            found,partial_window=recovery
+        lo,hi=partial_window or (0,patches[0].shape[1])
         paths=[]
-        for response in responses:
-            patch=response[np.ix_(ys,xs)]
-            valid=mask[np.ix_(ys,xs)]
-            if transpose:
-                patch,valid=patch.T,valid.T
-            found=smooth_path(patch,valid)
-            if found is None:
-                break
-            xy=found['xy'][:,::-1] if transpose else found['xy']
-            xy=xy+[xs[0],ys[0]]
-            paths.append((xy,found))
-        if len(paths)!=3:
-            continue
+        for item in found:
+            local=item['xy']+[lo,0]
+            xy=local[:,::-1] if transpose else local
+            paths.append((xy+[xs[0],ys[0]],item))
         base,stats=paths[1]
         ordered=[p[0][:,::-1] if transpose else p[0] for p in paths]
         if not scale_agreement(ordered,size*.025):
             rejected[name]='inconsistent_across_scales'
             continue
-        primary_patch=responses[1][np.ix_(ys,xs)]
-        primary_mask=mask[np.ix_(ys,xs)]
-        if transpose:
-            primary_patch,primary_mask=primary_patch.T,primary_mask.T
-        uniqueness=competing_path(primary_patch,primary_mask,stats)
+        uniqueness=competing_path(patches[1][:,lo:hi],valid[:,lo:hi],stats)
         uv=np.column_stack((np.interp(base[:,0],np.arange(size),u),
                             np.interp(base[:,1],np.arange(size),v)))
         source=mapping['origin']+uv@mapping['basis'].T
@@ -239,8 +286,11 @@ def track_main_lines(rgb, landmarks, size=256):
                       'unsupported_samples':stats['unsupported_samples'],
                       'trimmed_endpoint_samples':stats['trimmed_endpoint_samples']}
         result[name]['ambiguity_check']=uniqueness
+        result[name]['partial_recovery']=partial_window is not None
+        result[name]['search_band_fraction']=float((hi-lo)/patches[0].shape[1])
     width=float(np.linalg.norm(mapping['basis'][:,0]))
     result,shared_rejections=reject_unreliable_tracks(result,width)
     rejected.update(shared_rejections)
     return {'paths':result,'rejected_paths':rejected,
             'status':'candidates_found' if result else 'no_stable_paths'}
+
