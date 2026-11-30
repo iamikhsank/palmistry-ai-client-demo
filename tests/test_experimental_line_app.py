@@ -16,6 +16,27 @@ APP=Path(__file__).resolve().parents[1]/'experimental_line_app.py'
 
 
 class LineAppTests(unittest.TestCase):
+    def test_additional_segments_are_reported_and_toggle_without_retracing(self):
+        segments=[{'id':'S01','source_xy':np.array([[220.,250.],[350.,260.],[470.,270.]]),
+                   'length_palm_widths':.41,'position_palm':[.5,.3],
+                   'region':'atas telapak, bagian tengah','direction':'melintang'}]
+        with patch('streamlit.file_uploader',return_value=self.photo()), \
+             patch('modules.line_geometry.detect_palm_landmarks',return_value=self.marks()), \
+             patch('modules.experimental_line_tracker.track_main_lines',return_value=self.evidence()) as tracker, \
+             patch('modules.experimental_crease_segments.trace_crease_segments',return_value=segments) as creases:
+            app=AppTest.from_file(str(APP)).run()
+            app.button[0].click().run()
+            self.assertFalse(app.exception)
+            report=app.text_area[0].value
+            self.assertIn('S01: posisi atas telapak',report)
+            self.assertIn('panjang segmen 0.41',report)
+            self.assertEqual(len(app.dataframe),2)
+            app.checkbox[1].uncheck().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.text_area[0].value,report)
+            tracker.assert_called_once()
+            creases.assert_called_once()
+
     def test_download_matches_selected_view_and_focus(self):
         import streamlit as st
         original_download=st.download_button
@@ -109,7 +130,7 @@ class LineAppTests(unittest.TestCase):
             self.assertFalse(app.exception)
             saved=app.session_state['line_result']
             self.assertEqual(saved['hands']['kiri']['overlay'].getpixel((400,420)),(180,150,130))
-            self.assertIn('segment-evidence-v9',saved['evidence'])
+            self.assertIn('segment-evidence-v10',saved['evidence'])
 
     def photo(self,color=(180,150,130)):
         content=io.BytesIO()
