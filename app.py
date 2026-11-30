@@ -7,6 +7,8 @@ import streamlit as st
 
 from model_runtime import PalmImageProcessor, load_production_predictor, predict_image
 from modules.palm_dl_pipeline import TARGET_PALM_FEATURES
+from modules.client_ui import render_client_analysis
+from modules.hand_validation import HandNotDetected, HandDetectorUnavailable
 
 
 BASE_DIR = Path(__file__).parent
@@ -78,7 +80,7 @@ with st.sidebar:
     st.divider()
     page = st.radio(
         "Navigasi",
-        ["Live Prediction", "Executive Summary", "Model Performance", "Inference Evidence", "Methodology"],
+        ["Analisis Dua Tangan", "Live Prediction", "Executive Summary", "Model Performance", "Inference Evidence", "Methodology"],
         label_visibility="collapsed",
     )
     st.divider()
@@ -99,7 +101,9 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-if page == "Live Prediction":
+if page == "Analisis Dua Tangan":
+    render_client_analysis(get_predictor)
+elif page == "Live Prediction":
     st.subheader("Coba model dengan foto telapak tangan")
     st.markdown(
         "Ambil foto langsung dari kamera atau unggah gambar. Posisikan **telapak terbuka, "
@@ -149,6 +153,8 @@ if page == "Live Prediction":
                 st.warning("Pencahayaan kurang ideal. Coba ambil ulang foto dengan cahaya lebih merata.")
             if quality["sharpness"] < 80:
                 st.warning("Foto terlihat kurang tajam. Stabilkan kamera dan fokuskan pada garis telapak.")
+            if quality.get("raw_sharpness", float('inf')) < 2.0:
+                st.warning("Foto asli mungkin kurang tajam. Stabilkan kamera dan fokuskan pada garis telapak. Pemeriksaan ini masih perkiraan.")
 
             if st.button("Jalankan Prediksi AI", type="primary", width="stretch"):
                 with st.spinner("Memuat checkpoint ResNet50 dan menjalankan inferensi..."):
@@ -192,6 +198,10 @@ if page == "Live Prediction":
                     "Hasil merupakan keluaran model multi-label untuk demonstrasi teknis, "
                     "bukan diagnosis medis atau dasar keputusan penting."
                 )
+        except HandNotDetected as exc:
+            st.error(str(exc))
+        except HandDetectorUnavailable:
+            st.error("Pemeriksaan tangan sedang tidak tersedia. Coba lagi nanti.")
         except Exception as exc:
             st.error("Gambar belum dapat diproses. Coba foto lain dengan telapak lebih jelas dan tegak.")
             with st.expander("Detail teknis"):
